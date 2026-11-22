@@ -42,6 +42,8 @@ static void LoadConfig()
 	g_cfg.invertY = F("InvertY", 0) != 0;
 	g_cfg.fov = F("FOV", 90);
 	g_cfg.sounds = F("Sounds", 1) != 0;
+	g_cfg.viewmodels = F("Viewmodels", 1) != 0;
+	g_cfg.viewmodelFov = F("ViewmodelFOV", 90);
 	g_cfg.hlPath = S("HalfLifePath", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life");
 }
 

@@ -95,6 +95,15 @@ Gamma's acts: Final Egg 2, Emerald Coast 2, Windy Valley 0, Red Mountain 1, Hot 
   input mods re-register the process-wide raw mouse device, and the cursor was clipped to a 1px rect. We now read the cursor
   offset from the window centre each frame and re-centre it; the window subclass only handles `WM_MOUSEWHEEL`.
 
+## Direct3D
+
+- The game's `IDirect3DDevice8*` is at **0x3D128B0** (the mod loader's `direct3d.h` names it `Direct3D_Device`). *Confirmed.*
+- Our toolchain has no `d3d8.h`, so `studio.cpp` calls the vtable by index. The indices match the game's own calls in
+  `sonic.asm`: `+0x94` SetTransform, `+0xC8` SetRenderState (141 call sites), `+0xF4` SetTexture, `+0xFC` SetTextureStageState,
+  `+0x120` DrawPrimitiveUP, `+0x130` SetVertexShader. *Confirmed from disassembly.*
+- The viewmodel is drawn from `E102Display` in view space with its own projection and a viewport depth range of 0..0.05,
+  so it always sits in front of the world. Every state it touches is saved first and restored afterwards. *Assumed; needs in-game check.*
+
 ## Geometry traces
 
 - There's no known general ray-cast function. `TraceWorld` (`world.cpp`) moves a small sphere along the segment with

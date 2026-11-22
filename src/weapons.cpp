@@ -1,6 +1,7 @@
 // HL1-style arsenal: ammo pools, clip/reload rules, fire rates, spreads and
 // projectile behaviour follow Half-Life 1's single-player values (distances are
-// converted with kHL). Visuals are simple placeholder shapes drawn in-engine.
+// converted with kHL). The first-person models are HL's own v_*.mdl files read
+// from the user's install (studio.cpp); simple boxes are drawn if they're missing.
 #include "common.h"
 #include <vector>
 
@@ -46,6 +47,27 @@ static const WeapDef kWeap[W_COUNT] = {
 	{ "Snarks",             5, 3, A_SNARK,    A_NONE,   -1, 0,    "squeek/sqk_hunt1.wav" },
 };
 
+// First-person model per weapon: file, draw anim, idles (main + fidgets), and the
+// variants HL uses when the weapon is empty (crossbow/RPG show it unloaded).
+struct VmDef { const char* mdl; const char* draw; const char* idles; const char* drawEmpty; const char* idlesEmpty; };
+static const VmDef kVm[W_COUNT] = {
+	{ "v_crowbar",      "draw",   "idle1 idle2 idle3",          nullptr, nullptr },
+	{ "v_9mmhandgun",   "draw",   "idle1 idle2 idle3",          nullptr, nullptr },
+	{ "v_357",          "draw",   "idle1 idle2 idle3 fidget1",  nullptr, nullptr },
+	{ "v_9mmar",        "deploy", "longidle idle1",             nullptr, nullptr },
+	{ "v_shotgun",      "draw",   "sm_idle idle4 deepidle",     nullptr, nullptr },
+	{ "v_crossbow",     "draw1",  "idle1 fidget1",              "draw2", "idle2 fidget2" },
+	{ "v_rpg",          "draw1",  "idle fidget",                "draw2", "idle2 fidget2" },
+	{ "v_gauss",        "draw",   "idle idle2 fidget",          nullptr, nullptr },
+	{ "v_egon",         "draw",   "idle1 fidget1",              nullptr, nullptr },
+	{ "v_hgun",         "up",     "idle1 fidgetSway fidgetShake", nullptr, nullptr },
+	{ "v_grenade",      "draw",   "idle fidget",                nullptr, nullptr },
+	{ "v_satchel",      "draw",   "idle1 fidget1",              nullptr, nullptr },
+	{ "v_tripmine",     "draw",   "idle1 idle2 fidget",         nullptr, nullptr },
+	{ "v_squeak",       "up",     "idle1 fidgetfit fidgetnip",  nullptr, nullptr },
+};
+static const VmDef kVmRadio = { "v_satchel_radio", "draw", "idle1 fidget1", nullptr, nullptr };
+
 // ------------------------------------------------------------------ state
 static float g_t = 0;                 // seconds of unpaused gameplay
 static int g_cur = W_GLOCK, g_last = W_CROWBAR;
@@ -71,11 +93,18 @@ static float g_egonStart = 0, g_egonNextDmg = 0, g_egonNextAmmo = 0;
 static int g_egonSound = 0;
 static float g_grenPin = 0;           // time pin was pulled, 0 = not held
 static bool g_satchelOut = false;
+static float g_vmRedrawAt = 0;        // throwables: bring the next one up after the throw anim
+static int g_crowbarSwing = 0;
+static bool g_vmHaveModel = false;    // current weapon's v_ model loaded
+static const VmDef* g_vmDef = nullptr;
+static bool g_vmEmpty = false;
 static NJS_VECTOR g_laserDot{};
 static bool g_laserDotValid = false;
 
 static Target g_targets[256];
 static int g_nTargets = 0;
+
+static void Anim(const char* seq) { Viewmodel_Play(seq); }
 
 // ------------------------------------------------------------------ fx
 struct Particle { NJS_VECTOR pos, vel; float life, maxLife; uint32_t color; float len; bool grav; };
@@ -485,6 +514,7 @@ static void StartReload()
 	{
 		if (g_sgReloadState == 0)
 		{
+			Anim("start_reload");
 			g_sgReloadState = 1;
 			g_sgNextShell = g_t + 0.6f;
 			g_nextPrimary = g_nextSecondary = g_t + 0.6f;
@@ -494,6 +524,7 @@ static void StartReload()
 	g_reloading = true;
 	g_reloadEnd = g_t + kWeap[g_cur].reloadTime;
 	g_view.zoomFov = 0;
+	Anim(g_cur == W_GLOCK && g_clip[g_cur] > 0 ? "reload_noshot" : "reload");
 	switch (g_cur)
 	{
 	case W_PYTHON: Audio_Play("weapons/357_reload1.wav"); break;
@@ -549,8 +580,12 @@ static void Crowbar()
 			bestD = d;
 		}
 	}
+	static const char* hitAnim[3] = { "attack1", "attack2hit", "attack3hit" };
+	static const char* missAnim[3] = { "attack1miss", "attack2", "attack3" };
+	int sw = g_crowbarSwing++ % 3;
 	if (best >= 0)
 	{
+		Anim(hitAnim[sw]);
 		DamageTarget(g_targets[best].tp, g_targets[best].center, 10);
 		static const char* hb[] = { "weapons/cbar_hitbod1.wav", "weapons/cbar_hitbod2.wav", "weapons/cbar_hitbod3.wav" };
 		Audio_Play(hb[rand() % 3]);
@@ -559,6 +594,7 @@ static void Crowbar()
 		return;
 	}
 	TraceResult tr = TraceWorld(o, o + g_view.fwd * range, 0.3f);
+	Anim(tr.hit ? hitAnim[sw] : missAnim[sw]);
 	if (tr.hit)
 	{
 		Audio_Play(rand() % 2 ? "weapons/cbar_hit1.wav" : "weapons/cbar_hit2.wav");
@@ -585,6 +621,7 @@ static void Glock()
 	}
 	FireBullets(1, sec ? 0.1f : 0.01f, 8, 8192, false);
 	Audio_Play("weapons/pl_gun3.wav");
+	Anim(g_clip[W_GLOCK] == 0 ? "shoot_empty" : "shoot");
 	AddViewPunch(-2);
 	g_kick = 1;
 	g_nextPrimary = g_nextSecondary = g_t + (sec ? 0.2f : 0.3f);
@@ -603,6 +640,7 @@ static void Python()
 	}
 	FireBullets(1, 0.01745f, 40, 8192, false);
 	Audio_Play(rand() % 2 ? "weapons/357_shot1.wav" : "weapons/357_shot2.wav");
+	Anim("fire1");
 	AddViewPunch(-10);
 	g_kick = 1.5f;
 	g_nextPrimary = g_t + 0.75f;
@@ -617,6 +655,7 @@ static void MP5()
 			FireBullets(1, 0.05234f, 5, 8192, rand() % 2 == 0);
 			static const char* s[] = { "weapons/hks1.wav", "weapons/hks2.wav", "weapons/hks3.wav" };
 			Audio_Play(s[rand() % 3]);
+			Anim("shoot");
 			AddViewPunch(Frand(-2, 2));
 			g_kick = 0.6f;
 			g_nextPrimary = g_t + 0.1f;
@@ -631,6 +670,7 @@ static void MP5()
 			NJS_VECTOR o = AimOrigin() + g_view.fwd * 3.0f;
 			Spawn(P_ARGREN, o, g_view.fwd * (800.0f * kHL) + PlayerVel());
 			Audio_Play(rand() % 2 ? "weapons/glauncher.wav" : "weapons/glauncher2.wav");
+			Anim("grenade");
 			AddViewPunch(-10);
 			g_kick = 1.5f;
 			g_nextPrimary = g_nextSecondary = g_t + 1.0f;
@@ -654,6 +694,7 @@ static void Shotgun()
 			{
 				g_sgReloadState = 0;
 				Audio_Play("weapons/scock1.wav");
+				Anim("pump");
 				g_nextPrimary = g_nextSecondary = g_t + 0.5f;
 				return;
 			}
@@ -661,6 +702,7 @@ static void Shotgun()
 			g_clip[W_SHOTGUN]++;
 			g_ammo[A_BUCK]--;
 			Audio_Play(rand() % 2 ? "weapons/reload1.wav" : "weapons/reload3.wav");
+			Anim("reload");
 			g_sgNextShell = g_t + 0.5f;
 		}
 		return;
@@ -674,6 +716,7 @@ static void Shotgun()
 		g_clip[W_SHOTGUN]--;
 		FireBullets(6, 0.08716f, 5, 2048, false);
 		Audio_Play("weapons/sbarrel1.wav");
+		Anim("shoot");
 		AddViewPunch(-5);
 		g_kick = 1.2f;
 		g_nextPrimary = g_nextSecondary = g_t + 0.75f;
@@ -684,6 +727,7 @@ static void Shotgun()
 		g_clip[W_SHOTGUN] -= 2;
 		FireBullets(12, 0.17365f, 5, 2048, false);
 		Audio_Play("weapons/dbarrel1.wav");
+		Anim("shoot_big");
 		AddViewPunch(-10);
 		g_kick = 2.0f;
 		g_nextPrimary = g_nextSecondary = g_t + 1.5f;
@@ -708,6 +752,7 @@ static void Crossbow()
 		Proj& b = Spawn(P_BOLT, o, g_view.fwd * (2000.0f * kHL));
 		b.stuck = false;
 		Audio_Play("weapons/xbow_fire1.wav");
+		Anim(g_clip[W_CROSSBOW] > 0 ? "fire1" : "fire3");
 		AddViewPunch(-2);
 		g_kick = 0.8f;
 		g_nextPrimary = g_t + 0.75f;
@@ -734,6 +779,7 @@ static void RPG()
 		Proj& r = Spawn(P_ROCKET, o, g_view.fwd * (250.0f * kHL) + PlayerVel());
 		r.speed = 250.0f * kHL;
 		Audio_Play("weapons/rocketfire1.wav");
+		Anim("fire");
 		AddViewPunch(-5);
 		g_kick = 2.0f;
 		g_nextPrimary = g_t + 1.5f;
@@ -806,8 +852,11 @@ static void Gauss()
 			else
 				g_gaussNextAmmo = 1e9f; // out of ammo: hold charge
 		}
+		if (charge > 1.0f && Viewmodel_Playing("spinup"))
+			Anim("spin");
 		if (charge > 10.0f)
 		{
+			Viewmodel_Idle();
 			// Overcharged: HL1 zaps the player. Discharge harmlessly here.
 			Audio_Stop(g_gaussSound);
 			g_gaussSound = 0;
@@ -824,6 +873,7 @@ static void Gauss()
 			float frac = fminf(charge / 4.0f, 1.0f);
 			GaussBeam(200.0f * frac + 10.0f, true);
 			Audio_Play("weapons/gauss2.wav", 1.0f, 0.85f + frac * 0.3f);
+			Anim("fire2");
 			AddViewPunch(-2 - 8 * frac);
 			g_kick = 2.0f;
 			g_gaussState = 0;
@@ -838,6 +888,7 @@ static void Gauss()
 		g_gaussStart = g_t;
 		g_gaussNextAmmo = g_t + 0.3f;
 		g_gaussSound = Audio_PlayLoop("ambience/pulsemachine.wav");
+		Anim("spinup");
 		return;
 	}
 	if (g_in.fire && g_t >= g_nextPrimary)
@@ -845,6 +896,7 @@ static void Gauss()
 		if (!UseAmmo(A_URANIUM, 2)) { EmptySound(); g_nextPrimary = g_t + 0.5f; return; }
 		GaussBeam(20, false);
 		Audio_Play("weapons/gauss2.wav");
+		Anim("fire2");
 		AddViewPunch(-2);
 		g_kick = 0.8f;
 		g_nextPrimary = g_t + 0.2f;
@@ -859,6 +911,8 @@ static void EgonStop()
 		g_egonSound = 0;
 		Audio_Play("weapons/egon_off1.wav");
 		g_egonOn = false;
+		if (g_cur == W_EGON)
+			Viewmodel_Idle();
 		g_nextPrimary = g_t + 0.5f;
 	}
 }
@@ -881,6 +935,7 @@ static void Egon()
 		g_egonNextAmmo = g_t;
 		Audio_Play("weapons/egon_windup2.wav");
 		g_egonSound = Audio_PlayLoop("weapons/egon_run3.wav", 0.9f);
+		Anim("fire3");
 	}
 	if (g_t >= g_egonNextAmmo)
 	{
@@ -939,6 +994,7 @@ static void Hornet()
 	}
 	static const char* s[] = { "agrunt/ag_fire1.wav", "agrunt/ag_fire2.wav", "agrunt/ag_fire3.wav" };
 	Audio_Play(s[rand() % 3]);
+	Anim("Shoot");
 	AddViewPunch(Frand(-2, 0));
 	g_kick = 0.5f;
 	g_hornetRegen = g_t + 0.5f;
@@ -949,7 +1005,10 @@ static void HandGrenade()
 	if (g_grenPin == 0)
 	{
 		if (g_in.fire && g_t >= g_nextPrimary && g_ammo[A_HANDGREN] > 0)
+		{
 			g_grenPin = g_t; // pin pulled: fuse is already burning
+			Anim("pinpull");
+		}
 		return;
 	}
 	if (g_in.fire)
@@ -966,6 +1025,8 @@ static void HandGrenade()
 	g_grenPin = 0;
 	g_nextPrimary = g_t + 0.5f;
 	g_swing = 1.0f;
+	Anim(vel < 500.0f ? "throw1" : vel < 1000.0f ? "throw2" : "throw3"); // HL picks by throw speed
+	g_vmRedrawAt = g_t + 0.75f;
 }
 
 static void Satchel()
@@ -977,6 +1038,7 @@ static void Satchel()
 		Spawn(P_SATCHEL, o, g_view.fwd * (274.0f * kHL) + PlayerVel());
 		g_satchelOut = true;
 		g_swing = 1.0f;
+		Anim("drop");
 	};
 	if (g_in.firePressed && g_t >= g_nextPrimary)
 	{
@@ -984,6 +1046,7 @@ static void Satchel()
 		{
 			// Detonate every satchel.
 			Audio_Play("weapons/c4_beep1.wav", 0.6f);
+			Anim("fire");
 			for (auto& p : g_proj)
 				if (p.type == P_SATCHEL && !p.dead)
 				{
@@ -1022,6 +1085,8 @@ static void Tripmine()
 	g_ammo[A_TRIPMINE]--;
 	Audio_Play("weapons/mine_deploy.wav");
 	Audio_Play("weapons/mine_charge.wav", 0.7f);
+	Anim("place");
+	g_vmRedrawAt = g_t + 0.5f;
 	g_nextPrimary = g_t + 0.3f;
 }
 
@@ -1035,7 +1100,51 @@ static void Snark()
 	g_ammo[A_SNARK]--;
 	static const char* hunt[] = { "squeek/sqk_hunt2.wav", "squeek/sqk_hunt3.wav" };
 	Audio_Play(hunt[rand() % 2]);
+	Anim("throw");
+	g_vmRedrawAt = g_t + 0.6f;
 	g_nextPrimary = g_t + 0.3f;
+}
+
+// ------------------------------------------------------------------ viewmodel
+static const VmDef& WantVm()
+{
+	return (g_cur == W_SATCHEL && g_satchelOut) ? kVmRadio : kVm[g_cur];
+}
+
+static bool VmEmpty() { return (g_cur == W_CROSSBOW || g_cur == W_RPG) && g_clip[g_cur] == 0; }
+
+static void VmDeploy()
+{
+	const VmDef& v = WantVm();
+	g_vmDef = &v;
+	g_vmEmpty = VmEmpty();
+	g_vmRedrawAt = 0;
+	g_vmHaveModel = Viewmodel_Set(v.mdl);
+	Viewmodel_SetIdles(g_vmEmpty && v.idlesEmpty ? v.idlesEmpty : v.idles);
+	Viewmodel_Play(g_vmEmpty && v.drawEmpty ? v.drawEmpty : v.draw);
+}
+
+static void VmFrame()
+{
+	const VmDef& v = WantVm();
+	if (&v != g_vmDef)
+	{
+		// Satchel <-> detonator swap, once the drop / detonate anim has played out.
+		if (!Viewmodel_Busy())
+			VmDeploy();
+	}
+	else if (VmEmpty() != g_vmEmpty)
+	{
+		g_vmEmpty = !g_vmEmpty;
+		Viewmodel_SetIdles(g_vmEmpty && v.idlesEmpty ? v.idlesEmpty : v.idles);
+	}
+	if (g_vmRedrawAt && g_t >= g_vmRedrawAt)
+	{
+		g_vmRedrawAt = 0;
+		if (g_ammo[kWeap[g_cur].ammo1] > 0)
+			Viewmodel_Play(g_vmDef->draw);
+	}
+	Viewmodel_Frame(dt);
 }
 
 // ------------------------------------------------------------------ switching
@@ -1077,6 +1186,7 @@ static void Deploy(int w)
 	g_hudSwitchUntil = g_t + 1.5f;
 	if (kWeap[w].drawSound)
 		Audio_Play(kWeap[w].drawSound, 0.5f);
+	VmDeploy();
 }
 
 static void SelectSlot(int slot)
@@ -1132,6 +1242,7 @@ void Weapons_Reset()
 	g_nextPrimary = g_nextSecondary = g_t + 0.5f;
 	g_satchelOut = false;
 	g_hudSwitchUntil = g_t + 2.0f;
+	VmDeploy();
 }
 
 void Weapons_OnRingPickup(int delta)
@@ -1221,6 +1332,7 @@ void Weapons_Frame()
 	}
 
 	UpdateProjectiles();
+	VmFrame();
 
 	for (auto& p : g_parts)
 	{
@@ -1257,6 +1369,24 @@ static void DrawViewmodel()
 	float bob = sinf(g_t * 9.0f) * fminf(speed / 200.0f, 1.0f) * 0.15f;
 	float deploy = fmaxf(0, (g_deployEnd - g_t) / 0.5f);
 	float reload = g_reloading ? sinf(fminf((kWeap[g_cur].reloadTime - (g_reloadEnd - g_t)) / kWeap[g_cur].reloadTime, 1.0f) * kPi) : 0;
+	if (g_view.zoomFov > 0)
+		return; // scoped: HL's crossbow model would fill the screen
+	if (g_vmHaveModel)
+	{
+		// HL1 V_CalcBob (cl_bob 0.01, cl_bobcycle 0.8, cl_bobup 0.5) on horizontal speed in HL units.
+		NJS_VECTOR v = PlayerVel();
+		float hs = sqrtf(v.x * v.x + v.z * v.z) / kHL;
+		float cyc = fmodf(g_t, 0.8f) / 0.8f;
+		cyc = cyc < 0.5f ? kPi * cyc / 0.5f : kPi + kPi * (cyc - 0.5f) / 0.5f;
+		float hb = hs * 0.01f;
+		hb = fminf(fmaxf(hb * 0.3f + hb * 0.7f * sinf(cyc), -7.0f), 4.0f);
+		bool flash = g_cur == W_GLOCK || g_cur == W_PYTHON || g_cur == W_MP5 || g_cur == W_SHOTGUN;
+		if (Viewmodel_Draw(hb * 0.4f, 0, flash ? g_muzzleFrames : 0, 0xE0FFC060))
+		{
+			if (g_muzzleFrames > 0) g_muzzleFrames--;
+			return;
+		}
+	}
 	NJS_VECTOR base = g_view.eye + F * (7.0f - g_kick * 0.6f) + R * (2.6f + bob) - U * (2.6f + deploy * 3.0f + reload * 1.5f + fabsf(bob) * 0.5f);
 	NJS_VECTOR tip = base;
 	auto Box = [&](float f, float r, float u, float lf, float lr, float lu, uint32_t c) {

@@ -22,7 +22,9 @@ struct ModConfig
 	bool invertY = false;
 	float fov = 90.0f;            // HL1 default horizontal FOV
 	bool sounds = true;
-	std::string hlPath;           // path to the user's Half-Life install (for valve/sound/*.wav)
+	std::string hlPath;           // path to the user's Half-Life install (valve/sound, valve/models)
+	bool viewmodels = true;       // draw HL's v_*.mdl first-person models (falls back to boxes if missing)
+	float viewmodelFov = 90.0f;   // HL-style FOV for the viewmodel (horizontal at 4:3)
 };
 extern ModConfig g_cfg;
 extern const HelperFunctions* g_helper;
@@ -116,6 +118,18 @@ void Audio_Init();
 void Audio_Play(const char* hlSoundPath, float volume = 1.0f, float pitch = 1.0f); // e.g. "weapons/pl_gun3.wav"
 int  Audio_PlayLoop(const char* hlSoundPath, float volume = 1.0f);                 // returns handle
 void Audio_Stop(int handle);
+
+// ---------------------------------------------------------------- HL viewmodels (studio.cpp)
+// Loads <hlPath>/valve/models/<mdl>.mdl on first use. Returns false if the model is unavailable.
+bool Viewmodel_Set(const char* mdl);
+bool Viewmodel_Play(const char* seq);    // by sequence name; random pick among duplicates
+void Viewmodel_SetIdles(const char* list); // space-separated; first = main idle, rest = fidgets
+void Viewmodel_Idle();                   // go straight to the main idle
+bool Viewmodel_Playing(const char* seq);
+bool Viewmodel_Busy();                   // a non-idle sequence is still running
+void Viewmodel_Frame(float dt);
+// Draws in view space (call from a display function). Bob is in HL units.
+bool Viewmodel_Draw(float bobForward, float bobUp, int muzzleFrames, uint32_t muzzleColor);
 
 // ---------------------------------------------------------------- draw helpers (draw.cpp)
 void Draw_Line(const NJS_VECTOR& a, const NJS_VECTOR& b, uint32_t argb);

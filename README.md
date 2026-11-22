@@ -4,7 +4,8 @@ First-person E-102 Gamma with a Half-Life 1 style arsenal. Gamma keeps Sonic Adv
 own movement physics. Boots straight into the stage set in `config.ini` (default: Gamma's Final Egg).
 
 Build from WSL: first `tools/setup.sh` (once), then `./install.sh`. Reverse-engineering notes: `docs/REVERSE_ENGINEERING.md`.
-Sounds are read at runtime from your own Half-Life install (`valve/sound`); nothing is bundled.
+Sounds and first-person weapon models/animations are read at runtime from your own Half-Life install
+(`valve/sound`, `valve/models/v_*.mdl`); nothing is bundled. If a model is missing, a simple box stand-in is drawn.
 
 ## Controls
 | Action | Mouse/keyboard | Controller |
