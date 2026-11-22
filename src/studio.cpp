@@ -545,7 +545,10 @@ bool Viewmodel_Draw(float bobForward, float bobUp, int muzzleFrames, uint32_t mu
 	// Projection: HL "fov 90" is horizontal at 4:3; keep that vertical FOV on wide screens.
 	float vfovTan = tanf(g_cfg.viewmodelFov * 0.5f * kPi / 180.0f) * 0.75f;
 	float aspect = st.vp.Height ? (float)st.vp.Width / (float)st.vp.Height : 4.0f / 3.0f;
-	const float zn = 1.0f, zf = 1024.0f;
+	// Near plane 4 like GoldSrc's: some models park parts right at the eye while
+	// they're unused (v_shotgun keeps its spare shell at z -0.4..0.4 except during
+	// reload) and rely on that plane to hide them.
+	const float zn = 4.0f, zf = 1024.0f;
 	D3DMATRIX proj{};
 	proj._22 = 1.0f / vfovTan;
 	proj._11 = proj._22 / aspect;
