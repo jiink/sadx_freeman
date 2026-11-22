@@ -95,6 +95,17 @@ Gamma's acts: Final Egg 2, Emerald Coast 2, Windy Valley 0, Red Mountain 1, Hot 
   input mods re-register the process-wide raw mouse device, and the cursor was clipped to a 1px rect. We now read the cursor
   offset from the window centre each frame and re-centre it; the window subclass only handles `WM_MOUSEWHEEL`.
 
+## Player display has gameplay side effects
+
+- **Don't skip `E102Display` (0x47FD50).** *Confirmed in-game:* with it skipped, rings, springs and other objects stopped
+  reacting to Gamma (his colliwk registered but never got hits). Besides drawing, it writes gameplay state, notably
+  `pwp->p.height` (playerwk+0x110) = head bone (`GetMMMatrix(0x36)`) height + 15.0 (0x91C658), at 0x48062D. Gamma's first two
+  CCL entries (0x91C5B8) are `CI_FORM_PERSON`, which presumably uses that height. `E102` init (0x483592) seeds it with 21.0 in
+  action stages and 10.0 in levels 0x1F-0x28 (apart from 0x23/0x24). It also updates cannon aim vectors and timers. *Confirmed from disassembly.*
+- `camera.cpp` runs it every frame with `D3DRS_COLORWRITEENABLE` = 0 and `D3DRS_ZENABLE` = FALSE (the game never sets either),
+  and drops `late_DrawObject` (0x407B70) calls made during it, so nothing reaches the screen.
+- Developer > DebugKeys (F5-F8) switches parts of the mod off at runtime and shows Gamma's collision state; that's how this was found.
+
 ## Direct3D
 
 - The game's `IDirect3DDevice8*` is at **0x3D128B0** (the mod loader's `direct3d.h` names it `Direct3D_Device`). *Confirmed.*

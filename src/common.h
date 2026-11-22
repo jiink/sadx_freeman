@@ -14,6 +14,7 @@ struct ModConfig
 {
 	int level = LevelIDs_FinalEgg;
 	int act = -1;                 // -1 = Gamma's act for that level
+	bool debugKeys = false;       // dev: F5-F8 toggles + collision readout
 	bool bootToLevel = false;     // dev shortcut: skip menus and load straight into `level`
 	float eyeHeight = 14.0f;      // camera height above Gamma's origin
 	float mouseSens = 1.0f;       // multiplier on 0.022 deg/count (HL1 m_yaw)
@@ -22,12 +23,24 @@ struct ModConfig
 	bool invertY = false;
 	float fov = 90.0f;            // HL1 default horizontal FOV
 	bool sounds = true;
+	float soundVolume = 0.35f;    // 0..1 master volume for HL sounds
 	std::string hlPath;           // path to the user's Half-Life install (valve/sound, valve/models)
 	bool viewmodels = true;       // draw HL's v_*.mdl first-person models (falls back to boxes if missing)
 	float viewmodelFov = 90.0f;   // HL-style FOV for the viewmodel (horizontal at 4:3)
 	bool hlHud = true;            // HL sprite HUD (replaces SADX's ring/time/lives display)
 };
 extern ModConfig g_cfg;
+
+// Developer > DebugKeys: F5-F8 switch parts of the mod off at runtime to bisect bugs.
+struct DebugToggles
+{
+	bool drawGamma = false;   // F5: run Gamma's own display routine too
+	bool stockCamera = false; // F6: don't override the camera
+	bool noWeapons = false;   // F7: skip all weapon logic (no traces, no target scans)
+	bool sadxHud = false;     // F8: SADX's HUD instead of HL's
+};
+extern DebugToggles g_dbg;
+extern int g_traceCalls;      // TraceWorld calls this frame (debug readout)
 extern const HelperFunctions* g_helper;
 extern std::string g_modPath;
 

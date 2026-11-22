@@ -15,8 +15,11 @@ static CCL_INFO g_bulletInfo = { 0, CI_FORM_SPHERE, (char)0xF0, 0x4E, 0x400, { 0
 float Frand(float lo, float hi) { return lo + (hi - lo) * (float)rand() / (float)RAND_MAX; }
 
 // ------------------------------------------------------------------ geometry trace
+int g_traceCalls = 0;
+
 TraceResult TraceWorld(const NJS_VECTOR& start, const NJS_VECTOR& end, float radius)
 {
+	g_traceCalls++;
 	TraceResult r{ false, end, { 0, 1, 0 }, 1.0f };
 	NJS_VECTOR d = end - start;
 	float len = Len(d);

@@ -2,6 +2,7 @@
 #include "common.h"
 
 ModConfig g_cfg;
+DebugToggles g_dbg;
 const HelperFunctions* g_helper = nullptr;
 std::string g_modPath;
 InputState g_in{};
@@ -44,6 +45,7 @@ static void LoadConfig()
 		if (v.empty()) return def;
 		return !_stricmp(v.c_str(), "true") || atof(v.c_str()) != 0;
 	};
+	g_cfg.debugKeys = B("Developer", "DebugKeys", false);
 	g_cfg.bootToLevel = B("Developer", "BootToLevel", false);
 	g_cfg.level = (int)F("Developer", "Level", LevelIDs_FinalEgg);
 	g_cfg.act = (int)F("Developer", "Act", -1);
@@ -57,6 +59,7 @@ static void LoadConfig()
 	g_cfg.viewmodelFov = F("View", "ViewmodelFOV", 90);
 	g_cfg.hlHud = B("View", "HalfLifeHud", true);
 	g_cfg.sounds = B("HalfLife", "Sounds", true);
+	g_cfg.soundVolume = fminf(fmaxf(F("HalfLife", "SoundVolume", 35) / 100.0f, 0.0f), 1.0f);
 	g_cfg.hlPath = S("HalfLife", "HalfLifePath", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life");
 }
 
@@ -157,6 +160,46 @@ static void UpdateCapture()
 }
 
 static bool Key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+// Developer > DebugKeys: runtime switches plus a readout of Gamma's collision state.
+static void DebugFrame()
+{
+	if (!g_cfg.debugKeys)
+		return;
+	static bool prev[4] = {};
+	bool* flags[4] = { &g_dbg.drawGamma, &g_dbg.stockCamera, &g_dbg.noWeapons, &g_dbg.sadxHud };
+	for (int i = 0; i < 4; i++)
+	{
+		bool k = GameFocused() && Key(VK_F5 + i);
+		if (k && !prev[i]) *flags[i] = !*flags[i];
+		prev[i] = k;
+	}
+	static int hitFrames = 0, lastRings = 0;
+	unsigned twpFlag = 0, cwpFlag = 0, cwpId = 0xFF;
+	bool sameTask = false;
+	if (playertwp[0])
+	{
+		twpFlag = (unsigned short)playertwp[0]->flag;
+		if (colliwk* c = playertwp[0]->cwp)
+		{
+			cwpFlag = *((uint8_t*)c + 4);
+			cwpId = c->id;
+			sameTask = c->mytask == playertp[0];
+		}
+	}
+	if (cwpFlag & 1) hitFrames++;
+	SetDebugFontSize(16);
+	const uint32_t c = 0xFF80FF80;
+	Draw_Text(1, 6, c, "F5 draw Gamma   %s", g_dbg.drawGamma ? "ON" : "off");
+	Draw_Text(1, 7, c, "F6 stock camera %s", g_dbg.stockCamera ? "ON" : "off");
+	Draw_Text(1, 8, c, "F7 no weapons   %s", g_dbg.noWeapons ? "ON" : "off");
+	Draw_Text(1, 9, c, "F8 SADX HUD     %s", g_dbg.sadxHud ? "ON" : "off");
+	Draw_Text(1, 11, c, "twp flag %04X  cwp id %u flag %02X own %d", twpFlag, cwpId, cwpFlag, sameTask ? 1 : 0);
+	Draw_Text(1, 12, c, "hit frames %d  rings %d  traces %d", hitFrames, (int)Rings, g_traceCalls);
+	Draw_Text(1, 13, c, "player list %d  game state %d  fp %d", (int)*(short*)0x3B27468, (int)GameState, FirstPersonActive() ? 1 : 0);
+	g_traceCalls = 0;
+	(void)lastRings;
+}
 
 // ------------------------------------------------------------------ exports
 extern "C"
@@ -264,6 +307,7 @@ extern "C"
 		lastRings = Rings;
 		Weapons_Frame();
 		Weapons_DrawHud();
+		DebugFrame();
 		g_in.firePressed = g_in.altPressed = g_in.reloadPressed = false;
 		g_in.selectSlot = 0;
 		g_in.cycle = 0;

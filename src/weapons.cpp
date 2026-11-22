@@ -1286,6 +1286,8 @@ void Weapons_OnRingPickup(int delta)
 
 void Weapons_Frame()
 {
+	if (g_dbg.noWeapons)
+		return;
 	if (!FirstPersonActive() || GameState == 16)
 	{
 		if (!FirstPersonActive())

@@ -523,7 +523,7 @@ static void DrawCrosshair(const HudInfo& info)
 static FunctionHook<void> RingTimeLife_t(HudDisplayRingTimeLife);
 static FunctionHook<void> ScoreOrTimer_t(HudDisplayScoreOrTimer);
 
-static bool HlHudActive() { return g_cfg.hlHud && Hud_Ready() && FirstPersonActive(); }
+static bool HlHudActive() { return !g_dbg.sadxHud && g_cfg.hlHud && Hud_Ready() && FirstPersonActive(); }
 
 static void __cdecl RingTimeLife_r()
 {
@@ -562,7 +562,7 @@ void Hud_Draw()
 	lastTick = now;
 
 	void* d = Direct3D_Device;
-	if (!d || !g_cfg.hlHud || !FirstPersonActive() || GameState == 16 || !Hud_Ready())
+	if (!d || g_dbg.sadxHud || !g_cfg.hlHud || !FirstPersonActive() || GameState == 16 || !Hud_Ready())
 		return;
 	g_dev = d;
 

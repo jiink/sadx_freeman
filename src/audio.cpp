@@ -135,7 +135,7 @@ static int Start(const char* rel, float vol, float pitch, bool loop)
 	if (loop)
 		b.LoopCount = XAUDIO2_LOOP_INFINITE;
 	slot->v->SubmitSourceBuffer(&b);
-	slot->v->SetVolume(vol * 0.6f);
+	slot->v->SetVolume(vol * g_cfg.soundVolume); // SoundVolume in config.ini
 	slot->v->SetFrequencyRatio(pitch);
 	slot->v->Start();
 	slot->loop = loop;

@@ -32,10 +32,16 @@
         <HelpText>Your Half-Life install folder (the one containing "valve"). Sounds and weapon models are read from here; nothing is bundled with the mod.</HelpText>
       </Property>
       <Property name="Sounds" type="bool" defaultvalue="True" display="Half-Life sounds" />
+      <Property name="SoundVolume" type="int" defaultvalue="35" min="0" max="100" display="Half-Life sound volume">
+        <HelpText>Volume of the Half-Life weapon and item sounds, 0-100.</HelpText>
+      </Property>
     </Group>
     <Group name="Developer" display="Developer">
       <Property name="BootToLevel" type="bool" defaultvalue="False" display="Boot straight into a stage">
         <HelpText>Skip the menus and start in the stage below as Gamma. Handy for testing.</HelpText>
+      </Property>
+      <Property name="DebugKeys" type="bool" defaultvalue="False" display="Debug keys (F5-F8)">
+        <HelpText>Shows a collision readout and lets F5-F8 switch parts of the mod off while playing, to track down bugs.</HelpText>
       </Property>
       <Property name="Level" type="Level" defaultvalue="10" display="Stage" />
       <Property name="Act" type="int" defaultvalue="-1" min="-1" max="5" display="Act">

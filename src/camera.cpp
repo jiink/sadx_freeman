@@ -8,11 +8,48 @@
 // view-setup routine (0x435600). The stock camera calls that routine inside its
 // exec, so overwriting camera_twp afterwards is not enough by itself.
 #include "common.h"
+#include "d3d8.h"
 
 ViewState g_view;
 
 static FunctionHook<void, task*> Camera_t(Camera);
 static FunctionHook<void, task*> E102Display_t(E102Display);
+static FunctionHook<void, NJS_OBJECT*, LATE> LateDrawObject_t(late_DrawObject);
+static bool g_dropLateDraws = false;
+
+// Drops models queued for the late (transparent) pass while Gamma draws invisibly.
+static void __cdecl LateDrawObject_r(NJS_OBJECT* obj, LATE flags)
+{
+	if (!g_dropLateDraws)
+		LateDrawObject_t.Original(obj, flags);
+}
+
+// Gamma's display routine isn't only drawing: it also writes gameplay state the
+// rest of the frame depends on. Most importantly it updates p.height
+// (playerwk+0x110) from his head bone each frame, and his "person" collision
+// shape uses that, so with the routine skipped rings, springs and other objects
+// stopped noticing him. So run it every frame, but with colour and depth writes
+// switched off at the device. The game never changes ZENABLE or
+// COLORWRITEENABLE itself, so its render-state caches are unaffected.
+static void DrawGammaInvisible(task* tp)
+{
+	void* d = Direct3D_Device;
+	if (!d)
+	{
+		E102Display_t.Original(tp);
+		return;
+	}
+	DWORD colorWrite = 0xF, zEnable = TRUE;
+	VCall<HRESULT>(d, dev::GetRenderState, D3DRS_COLORWRITEENABLE, &colorWrite);
+	VCall<HRESULT>(d, dev::GetRenderState, D3DRS_ZENABLE, &zEnable);
+	VCall<HRESULT>(d, dev::SetRenderState, D3DRS_COLORWRITEENABLE, (DWORD)0);
+	VCall<HRESULT>(d, dev::SetRenderState, D3DRS_ZENABLE, (DWORD)FALSE);
+	g_dropLateDraws = true;
+	E102Display_t.Original(tp);
+	g_dropLateDraws = false;
+	VCall<HRESULT>(d, dev::SetRenderState, D3DRS_COLORWRITEENABLE, colorWrite);
+	VCall<HRESULT>(d, dev::SetRenderState, D3DRS_ZENABLE, zEnable);
+}
 
 static task* g_lastPlayer = nullptr;
 
@@ -107,16 +144,22 @@ static void __cdecl Camera_r(task* tp)
 		g_stockPos = camera_twp->pos;
 		g_stockAng = camera_twp->ang;
 	}
-	ApplyToCamera();
+	if (!g_dbg.stockCamera)
+		ApplyToCamera();
 }
 
-// Gamma's body would block the view; draw our weapon/effects instead.
+// Gamma's body would block the view: run his display invisibly, then draw our
+// weapon/effects.
 static void __cdecl E102Display_r(task* tp)
 {
 	if (FirstPersonActive() && tp == playertp[0])
 	{
-		// While paused only display code runs; leave render state untouched so
-		// the pause menu draws normally (it was invisible in v0.1).
+		if (g_dbg.drawGamma)
+			E102Display_t.Original(tp); // F5 debug: show him
+		else
+			DrawGammaInvisible(tp);
+		// While paused only display code runs; leave our effects out so the
+		// pause menu draws normally (it was invisible in v0.1).
 		if (GameState != 16)
 			Weapons_Draw();
 		return;
@@ -128,6 +171,7 @@ void Camera_Init()
 {
 	Camera_t.Hook(Camera_r);
 	E102Display_t.Hook(E102Display_r);
+	LateDrawObject_t.Hook(LateDrawObject_r);
 }
 
 void Camera_Frame()
