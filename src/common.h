@@ -13,8 +13,8 @@
 struct ModConfig
 {
 	int level = LevelIDs_FinalEgg;
-	int act = 2;                  // Gamma's Final Egg act
-	bool bootToLevel = true;
+	int act = -1;                 // -1 = Gamma's act for that level
+	bool bootToLevel = false;     // dev shortcut: skip menus and load straight into `level`
 	float eyeHeight = 14.0f;      // camera height above Gamma's origin
 	float mouseSens = 1.0f;       // multiplier on 0.022 deg/count (HL1 m_yaw)
 	float hlSens = 3.0f;          // HL1 "sensitivity" cvar

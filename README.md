@@ -1,7 +1,8 @@
 # Freeman for SADX (personal mod)
 
 First-person E-102 Gamma with a Half-Life 1 style arsenal. Gamma keeps Sonic Adventure's
-own movement physics. Boots straight into the stage set in `config.ini` (default: Gamma's Final Egg).
+own movement physics. Play as Gamma in any of his stages. Settings live under "Configure Mod" in the
+SA Mod Manager; for testing, Developer > "Boot straight into a stage" skips the menus and loads one directly.
 
 Build from WSL: first `tools/setup.sh` (once), then `./install.sh`. Reverse-engineering notes: `docs/REVERSE_ENGINEERING.md`.
 Sounds and first-person weapon models/animations are read at runtime from your own Half-Life install

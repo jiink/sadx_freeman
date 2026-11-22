@@ -20,31 +20,43 @@ static std::string Trim(std::string s)
 	return s.substr(i);
 }
 
+// config.ini sections match the groups in configschema.xml (the SA Mod Manager's
+// "Configure Mod" dialog writes them). Older configs kept everything under
+// [Freeman], so that section is still read as a fallback.
 static void LoadConfig()
 {
 	std::string path = g_modPath + "\\config.ini";
 	char buf[512];
-	auto S = [&](const char* key, const char* def) {
+	auto S = [&](const char* section, const char* key, const char* def) {
+		GetPrivateProfileStringA(section, key, "", buf, sizeof(buf), path.c_str());
+		if (!Trim(buf).empty())
+			return Trim(buf);
 		GetPrivateProfileStringA("Freeman", key, def, buf, sizeof(buf), path.c_str());
 		return Trim(buf);
 	};
-	auto F = [&](const char* key, float def) {
-		std::string v = S(key, "");
+	auto F = [&](const char* section, const char* key, float def) {
+		std::string v = S(section, key, "");
 		return v.empty() ? def : (float)atof(v.c_str());
 	};
-	g_cfg.bootToLevel = F("BootToLevel", 1) != 0;
-	g_cfg.level = (int)F("Level", LevelIDs_FinalEgg);
-	g_cfg.act = (int)F("Act", 2);
-	g_cfg.eyeHeight = F("EyeHeight", 14.0f);
-	g_cfg.hlSens = F("Sensitivity", 3.0f);
-	g_cfg.mouseSens = F("MouseScale", 1.0f);
-	g_cfg.stickSens = F("StickScale", 1.0f);
-	g_cfg.invertY = F("InvertY", 0) != 0;
-	g_cfg.fov = F("FOV", 90);
-	g_cfg.sounds = F("Sounds", 1) != 0;
-	g_cfg.viewmodels = F("Viewmodels", 1) != 0;
-	g_cfg.viewmodelFov = F("ViewmodelFOV", 90);
-	g_cfg.hlPath = S("HalfLifePath", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life");
+	// The mod manager writes True/False; hand-edited configs may use 1/0.
+	auto B = [&](const char* section, const char* key, bool def) {
+		std::string v = S(section, key, "");
+		if (v.empty()) return def;
+		return !_stricmp(v.c_str(), "true") || atof(v.c_str()) != 0;
+	};
+	g_cfg.bootToLevel = B("Developer", "BootToLevel", false);
+	g_cfg.level = (int)F("Developer", "Level", LevelIDs_FinalEgg);
+	g_cfg.act = (int)F("Developer", "Act", -1);
+	g_cfg.hlSens = F("Controls", "Sensitivity", 3.0f);
+	g_cfg.mouseSens = F("Controls", "MouseScale", 1.0f);
+	g_cfg.stickSens = F("Controls", "StickScale", 1.0f);
+	g_cfg.invertY = B("Controls", "InvertY", false);
+	g_cfg.fov = F("View", "FOV", 90);
+	g_cfg.eyeHeight = F("View", "EyeHeight", 14.0f);
+	g_cfg.viewmodels = B("View", "Viewmodels", true);
+	g_cfg.viewmodelFov = F("View", "ViewmodelFOV", 90);
+	g_cfg.sounds = B("HalfLife", "Sounds", true);
+	g_cfg.hlPath = S("HalfLife", "HalfLifePath", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life");
 }
 
 // ------------------------------------------------------------------ boot straight into a stage as Gamma
@@ -53,8 +65,22 @@ static void SetupBoot()
 	if (!g_cfg.bootToLevel)
 		return;
 	// Same patches the mod loader's TestSpawn (-l/-a/-c) applies.
+	int act = g_cfg.act;
+	if (act < 0)
+	{
+		// Auto: the act Gamma actually plays in each of his stages.
+		switch (g_cfg.level)
+		{
+		case LevelIDs_EmeraldCoast: act = 2; break;
+		case LevelIDs_WindyValley: act = 0; break;
+		case LevelIDs_RedMountain: act = 1; break;
+		case LevelIDs_HotShelter: act = 2; break;
+		case LevelIDs_FinalEgg: act = 2; break;
+		default: act = 0; break;
+		}
+	}
 	CurrentLevel = (Sint16)g_cfg.level;
-	CurrentAct = (Sint8)g_cfg.act;
+	CurrentAct = (Sint8)act;
 	CurrentCharacter = Characters_Gamma;
 	WriteData<5>(reinterpret_cast<void*>(0x00415007), static_cast<uint8_t>(0x90u)); // keep CurrentCharacter
 	WriteJump(LoadPlayerMotionData, (void*)0x5034A0);

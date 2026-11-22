@@ -1,0 +1,52 @@
+<?xml version="1.0"?>
+<ConfigSchema xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="http://www.sonicretro.org">
+  <Groups>
+    <Group name="Controls" display="Controls">
+      <Property name="Sensitivity" type="float" defaultvalue="3" min="0.1" max="20" display="Mouse sensitivity">
+        <HelpText>Half-Life style "sensitivity": degrees turned = mouse counts x Sensitivity x 0.022.</HelpText>
+      </Property>
+      <Property name="StickScale" type="float" defaultvalue="1" min="0.1" max="5" display="Right stick speed">
+        <HelpText>Multiplier on controller look speed.</HelpText>
+      </Property>
+      <Property name="InvertY" type="bool" defaultvalue="False" display="Invert look up/down" />
+    </Group>
+    <Group name="View" display="View">
+      <Property name="FOV" type="float" defaultvalue="90" min="0" max="150" display="Field of view">
+        <HelpText>Horizontal field of view in degrees (90 = Half-Life default). 0 keeps the game's own FOV.</HelpText>
+      </Property>
+      <Property name="EyeHeight" type="float" defaultvalue="14" min="0" max="40" display="Eye height">
+        <HelpText>Camera height above Gamma's feet, in SADX units.</HelpText>
+      </Property>
+      <Property name="Viewmodels" type="bool" defaultvalue="True" display="Half-Life weapon models">
+        <HelpText>Show the first-person weapon models and animations from your Half-Life install. When off (or if a model is missing), simple box shapes are drawn instead.</HelpText>
+      </Property>
+      <Property name="ViewmodelFOV" type="float" defaultvalue="90" min="50" max="130" display="Weapon model FOV">
+        <HelpText>Field of view used to draw the weapon model, Half-Life style (90 = Half-Life default).</HelpText>
+      </Property>
+    </Group>
+    <Group name="HalfLife" display="Half-Life">
+      <Property name="HalfLifePath" type="string" defaultvalue="C:\Program Files (x86)\Steam\steamapps\common\Half-Life" display="Half-Life folder">
+        <HelpText>Your Half-Life install folder (the one containing "valve"). Sounds and weapon models are read from here; nothing is bundled with the mod.</HelpText>
+      </Property>
+      <Property name="Sounds" type="bool" defaultvalue="True" display="Half-Life sounds" />
+    </Group>
+    <Group name="Developer" display="Developer">
+      <Property name="BootToLevel" type="bool" defaultvalue="False" display="Boot straight into a stage">
+        <HelpText>Skip the menus and start in the stage below as Gamma. Handy for testing.</HelpText>
+      </Property>
+      <Property name="Level" type="Level" defaultvalue="10" display="Stage" />
+      <Property name="Act" type="int" defaultvalue="-1" min="-1" max="5" display="Act">
+        <HelpText>-1 picks the act Gamma plays in that stage.</HelpText>
+      </Property>
+    </Group>
+  </Groups>
+  <Enums>
+    <Enum name="Level">
+      <EnumMember name="1" display="Emerald Coast" />
+      <EnumMember name="2" display="Windy Valley" />
+      <EnumMember name="5" display="Red Mountain" />
+      <EnumMember name="10" display="Final Egg" />
+      <EnumMember name="12" display="Hot Shelter" />
+    </Enum>
+  </Enums>
+</ConfigSchema>
