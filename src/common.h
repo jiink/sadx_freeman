@@ -1,0 +1,125 @@
+#pragma once
+// Shared declarations for the "Freeman in Final Egg" SADX mod.
+// Gamma keeps Sonic Adventure's own movement physics; this mod swaps the
+// camera to first person and replaces his arm cannon with an HL1-style arsenal.
+
+#include <SADXModLoader.h>
+#include <FunctionHook.h>
+#include <math.h>
+#include <stdint.h>
+#include <string>
+
+// ---------------------------------------------------------------- config
+struct ModConfig
+{
+	int level = LevelIDs_FinalEgg;
+	int act = 2;                  // Gamma's Final Egg act
+	bool bootToLevel = true;
+	float eyeHeight = 14.0f;      // camera height above Gamma's origin
+	float mouseSens = 1.0f;       // multiplier on 0.022 deg/count (HL1 m_yaw)
+	float hlSens = 3.0f;          // HL1 "sensitivity" cvar
+	float stickSens = 1.0f;
+	bool invertY = false;
+	float fov = 90.0f;            // HL1 default horizontal FOV
+	bool sounds = true;
+	std::string hlPath;           // path to the user's Half-Life install (for valve/sound/*.wav)
+};
+extern ModConfig g_cfg;
+extern const HelperFunctions* g_helper;
+extern std::string g_modPath;
+
+// ---------------------------------------------------------------- math
+constexpr float kPi = 3.14159265358979f;
+// One HL1 unit expressed in SA units. HL1 player = 72u tall, Gamma ~ 16u.
+constexpr float kHL = 0.22f;
+
+inline float AngToRad(int a) { return (float)a * (2.0f * kPi / 65536.0f); }
+inline int RadToAng(float r) { return (int)(r * (65536.0f / (2.0f * kPi))); }
+
+inline NJS_VECTOR V3(float x, float y, float z) { return { x, y, z }; }
+inline NJS_VECTOR operator+(const NJS_VECTOR& a, const NJS_VECTOR& b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; }
+inline NJS_VECTOR operator-(const NJS_VECTOR& a, const NJS_VECTOR& b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
+inline NJS_VECTOR operator*(const NJS_VECTOR& a, float s) { return { a.x * s, a.y * s, a.z * s }; }
+inline float Dot(const NJS_VECTOR& a, const NJS_VECTOR& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline NJS_VECTOR Cross(const NJS_VECTOR& a, const NJS_VECTOR& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
+inline float Len(const NJS_VECTOR& a) { return sqrtf(Dot(a, a)); }
+inline NJS_VECTOR Norm(const NJS_VECTOR& a) { float l = Len(a); return l > 1e-6f ? a * (1.0f / l) : V3(0, 0, 0); }
+float Frand(float lo, float hi);
+
+// ---------------------------------------------------------------- view (camera.cpp)
+struct ViewState
+{
+	float yaw = 0;    // radians, SA convention: forward = (-sin yaw, 0, -cos yaw)
+	float pitch = 0;  // radians, positive = look up
+	NJS_VECTOR eye{};
+	NJS_VECTOR fwd{ 0, 0, -1 }, right{ 1, 0, 0 }, up{ 0, 1, 0 };
+	float punchPitch = 0; // weapon recoil kick (radians), decays
+	float zoomFov = 0;    // 0 = no zoom, else FOV degrees
+};
+extern ViewState g_view;
+void Camera_Init();
+void Camera_Frame();                 // mouse/stick look, called from OnFrame
+bool FirstPersonActive();            // true while we own the camera
+NJS_VECTOR DirFromAngles(float yaw, float pitch);
+void AddViewPunch(float degrees);
+
+// ---------------------------------------------------------------- input (mod.cpp)
+struct InputState
+{
+	bool fire, alt, reload, use;
+	bool firePressed, altPressed, reloadPressed;
+	int  selectSlot;       // 1..5, 0 = none this frame
+	int  cycle;            // +1 next, -1 prev, 0 none
+	bool lastWeapon;
+};
+extern InputState g_in;
+extern short g_rightX, g_rightY; // right stick, captured in OnInput before we clear it
+
+// ---------------------------------------------------------------- weapons (weapons.cpp)
+void Weapons_Init();
+void Weapons_Reset();                // on level (re)start
+void Weapons_Frame();                // logic, called from OnFrame
+void Weapons_Draw();                 // world-space effects + viewmodel, called from a display task
+void Weapons_DrawHud();
+void Weapons_OnRingPickup(int delta);
+
+// ---------------------------------------------------------------- world (world.cpp)
+struct TraceResult
+{
+	bool hit;            // hit world geometry
+	NJS_VECTOR end;      // stop point
+	NJS_VECTOR normal;   // approximate surface normal (if hit)
+	float frac;
+};
+TraceResult TraceWorld(const NJS_VECTOR& start, const NJS_VECTOR& end, float radius = 0.5f);
+
+// Enemy-ish tasks we can shoot. Built each frame from the CCL collision registrations.
+struct Target
+{
+	task* tp;
+	NJS_VECTOR center;
+	float radius;
+};
+int  CollectTargets(Target* out, int max);
+// Ray vs targets, returns index of nearest target hit before maxDist (or -1).
+int  RayTargets(const Target* t, int n, const NJS_VECTOR& o, const NJS_VECTOR& d, float maxDist, float* outDist);
+// Apply HL-style damage. Enemies get a hidden HP pool; when it runs out we
+// spawn a one-frame "bullet" collision on them so the game kills them its own way.
+void DamageTarget(task* tp, const NJS_VECTOR& at, float damage);
+void RadiusDamage(const NJS_VECTOR& at, float radiusHL, float damage, bool hurtPlayer);
+void World_Frame();
+void World_Reset();
+void HurtPlayer(float damage);
+
+// ---------------------------------------------------------------- audio (audio.cpp)
+void Audio_Init();
+void Audio_Play(const char* hlSoundPath, float volume = 1.0f, float pitch = 1.0f); // e.g. "weapons/pl_gun3.wav"
+int  Audio_PlayLoop(const char* hlSoundPath, float volume = 1.0f);                 // returns handle
+void Audio_Stop(int handle);
+
+// ---------------------------------------------------------------- draw helpers (draw.cpp)
+void Draw_Line(const NJS_VECTOR& a, const NJS_VECTOR& b, uint32_t argb);
+void Draw_Tri(const NJS_VECTOR& a, const NJS_VECTOR& b, const NJS_VECTOR& c, uint32_t argb);
+void Draw_Box(const NJS_VECTOR& center, const NJS_VECTOR& ax, const NJS_VECTOR& ay, const NJS_VECTOR& az, uint32_t argb);
+void Draw_Explosion(const NJS_VECTOR& at, float scale);
+void Draw_Text(int col, int row, uint32_t argb, const char* fmt, ...);

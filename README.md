@@ -1,0 +1,24 @@
+# Freeman for SADX (personal mod)
+
+First-person E-102 Gamma with a Half-Life 1 style arsenal. Gamma keeps Sonic Adventure's
+own movement physics. Boots straight into the stage set in `config.ini` (default: Gamma's Final Egg).
+
+Build from WSL: first `tools/setup.sh` (once), then `./install.sh`. Reverse-engineering notes: `docs/REVERSE_ENGINEERING.md`.
+Sounds are read at runtime from your own Half-Life install (`valve/sound`); nothing is bundled.
+
+## Controls
+| Action | Mouse/keyboard | Controller |
+|---|---|---|
+| Look | mouse (raw input) | right stick |
+| Fire / alt-fire | LMB / RMB | R / L |
+| Reload | R | X |
+| Weapon slots 1-5 (press again to cycle in slot) | 1-5 | |
+| Next / prev weapon | wheel | Y / B |
+| Last weapon | Q | |
+| Move / jump | your SADX bindings | left stick / A |
+
+Slots: 1 crowbar · 2 pistol, .357 · 3 MP5 (+M203), shotgun, crossbow (alt = zoom) ·
+4 RPG (alt = laser guidance), tau cannon (hold alt = charge), gluon gun, hivehand ·
+5 hand grenade (hold to cook), satchel (fire again = detonate), tripmine, snarks.
+
+Rings refill ammo for the weapon in your hands.
