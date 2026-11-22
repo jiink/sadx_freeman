@@ -20,6 +20,9 @@
       <Property name="Viewmodels" type="bool" defaultvalue="True" display="Half-Life weapon models">
         <HelpText>Show the first-person weapon models and animations from your Half-Life install. When off (or if a model is missing), simple box shapes are drawn instead.</HelpText>
       </Property>
+      <Property name="HalfLifeHud" type="bool" defaultvalue="True" display="Half-Life HUD">
+        <HelpText>Half-Life's HUD (sprites from your install): rings in the health slot, Gamma's time limit in the suit slot, ammo, weapon menu and crosshairs. Replaces SADX's ring/time/lives/score display.</HelpText>
+      </Property>
       <Property name="ViewmodelFOV" type="float" defaultvalue="90" min="50" max="130" display="Weapon model FOV">
         <HelpText>Field of view used to draw the weapon model, Half-Life style (90 = Half-Life default).</HelpText>
       </Property>

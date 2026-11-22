@@ -104,6 +104,15 @@ Gamma's acts: Final Egg 2, Emerald Coast 2, Windy Valley 0, Red Mountain 1, Hot 
 - The viewmodel is drawn from `E102Display` in view space with its own projection and a viewport depth range of 0..0.05,
   so it always sits in front of the world. Every state it touches is saved first and restored afterwards. *Assumed; needs in-game check.*
 
+## HUD
+
+- `HudDisplayRingTimeLife` (0x425CD0) draws rings/time/lives and writes no game state. *Confirmed from disassembly.*
+  `HudDisplayRingTimeLife_Check` (0x425F90) calls it, then copies `HideHud` into flags 0x3B0F150 / 0x3B0EF49, which
+  plenty of other code reads, so hook the drawing routine and not the check. `HudDisplayScoreOrTimer` (0x427F50) only reads state.
+- Gamma's countdown lives in `TimeMinutes`/`TimeSeconds`/`TimeFrames` and is ticked by code around 0x425FF0-0x426134, separate
+  from the HUD drawers. *Confirmed from disassembly.*
+- The mod loader calls an exported `OnRenderSceneEnd` just before EndScene; `hud.cpp` draws there so the HUD sits over everything.
+
 ## Geometry traces
 
 - There's no known general ray-cast function. `TraceWorld` (`world.cpp`) moves a small sphere along the segment with

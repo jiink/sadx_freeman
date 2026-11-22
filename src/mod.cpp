@@ -55,6 +55,7 @@ static void LoadConfig()
 	g_cfg.eyeHeight = F("View", "EyeHeight", 14.0f);
 	g_cfg.viewmodels = B("View", "Viewmodels", true);
 	g_cfg.viewmodelFov = F("View", "ViewmodelFOV", 90);
+	g_cfg.hlHud = B("View", "HalfLifeHud", true);
 	g_cfg.sounds = B("HalfLife", "Sounds", true);
 	g_cfg.hlPath = S("HalfLife", "HalfLifePath", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life");
 }
@@ -171,6 +172,7 @@ extern "C"
 		Camera_Init();
 		Audio_Init();
 		Weapons_Init();
+		Hud_Init();
 		PrintDebug("[Freeman] loaded. Level %d act %d, HL path %s\n", g_cfg.level, g_cfg.act, g_cfg.hlPath.c_str());
 	}
 
@@ -243,6 +245,12 @@ extern "C"
 		prevAlt = in.alt;
 		prevReload = in.reload;
 		g_in = in;
+	}
+
+	// Mod loader callback just before the frame's EndScene: draw the HUD over everything.
+	__declspec(dllexport) void __cdecl OnRenderSceneEnd()
+	{
+		Hud_Draw();
 	}
 
 	__declspec(dllexport) void __cdecl OnFrame()

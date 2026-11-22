@@ -25,6 +25,7 @@ struct ModConfig
 	std::string hlPath;           // path to the user's Half-Life install (valve/sound, valve/models)
 	bool viewmodels = true;       // draw HL's v_*.mdl first-person models (falls back to boxes if missing)
 	float viewmodelFov = 90.0f;   // HL-style FOV for the viewmodel (horizontal at 4:3)
+	bool hlHud = true;            // HL sprite HUD (replaces SADX's ring/time/lives display)
 };
 extern ModConfig g_cfg;
 extern const HelperFunctions* g_helper;
@@ -84,6 +85,30 @@ void Weapons_Frame();                // logic, called from OnFrame
 void Weapons_Draw();                 // world-space effects + viewmodel, called from a display task
 void Weapons_DrawHud();
 void Weapons_OnRingPickup(int delta);
+
+// What the HUD needs to know about the arsenal (filled by weapons.cpp).
+struct HudWeapon
+{
+	const char* sprites;   // HL sprite list, e.g. "weapon_9mmar" (sprites/weapon_9mmar.txt)
+	int slot, pos;         // 0-based bucket and position
+	int clip;              // -1 = no clip
+	int ammo1, max1;       // -1 = no primary ammo (crowbar)
+	int ammo2, max2;       // -1 = no secondary ammo
+	bool hasAmmo;
+};
+struct HudInfo
+{
+	int count, cur;
+	HudWeapon w[16];
+	bool listOpen;         // weapon selection menu visible
+	bool zoomed;
+};
+void Weapons_GetHudInfo(HudInfo& out);
+
+// ---------------------------------------------------------------- HL HUD (hud.cpp)
+void Hud_Init();
+bool Hud_Ready();      // HL HUD sprites found in the user's install
+void Hud_Draw();       // called at the end of the frame's scene
 
 // ---------------------------------------------------------------- world (world.cpp)
 struct TraceResult

@@ -1219,6 +1219,33 @@ static void Cycle(int dir)
 }
 
 // ------------------------------------------------------------------ public
+void Weapons_GetHudInfo(HudInfo& out)
+{
+	static const char* kSprites[W_COUNT] = {
+		"weapon_crowbar", "weapon_9mmhandgun", "weapon_357", "weapon_9mmar", "weapon_shotgun", "weapon_crossbow",
+		"weapon_rpg", "weapon_gauss", "weapon_egon", "weapon_hornetgun", "weapon_handgrenade", "weapon_satchel",
+		"weapon_tripmine", "weapon_snark",
+	};
+	out.count = W_COUNT;
+	out.cur = g_cur;
+	out.listOpen = g_t < g_hudSwitchUntil;
+	out.zoomed = g_view.zoomFov > 0;
+	for (int w = 0; w < W_COUNT; w++)
+	{
+		const WeapDef& d = kWeap[w];
+		HudWeapon& h = out.w[w];
+		h.sprites = kSprites[w];
+		h.slot = d.slot - 1;
+		h.pos = d.pos;
+		h.clip = d.clip > 0 ? g_clip[w] : -1;
+		h.ammo1 = d.ammo1 != A_NONE ? g_ammo[d.ammo1] : -1;
+		h.max1 = d.ammo1 != A_NONE ? kMaxAmmo[d.ammo1] : 1;
+		h.ammo2 = d.ammo2 != A_NONE ? g_ammo[d.ammo2] : -1;
+		h.max2 = d.ammo2 != A_NONE ? kMaxAmmo[d.ammo2] : 1;
+		h.hasAmmo = HasAmmoFor(w);
+	}
+}
+
 void Weapons_Init()
 {
 	Weapons_Reset();
@@ -1545,9 +1572,10 @@ void Weapons_Draw()
 	DrawViewmodel();
 }
 
+// Fallback text HUD, used when the HL HUD sprites aren't available.
 void Weapons_DrawHud()
 {
-	if (!FirstPersonActive() || GameState == 16)
+	if (!FirstPersonActive() || GameState == 16 || Hud_Ready())
 		return;
 	SetDebugFontSize(16);
 	int cols = HorizontalResolution / 16;

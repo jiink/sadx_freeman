@@ -7,6 +7,7 @@ SA Mod Manager; for testing, Developer > "Boot straight into a stage" skips the 
 Build from WSL: first `tools/setup.sh` (once), then `./install.sh`. Reverse-engineering notes: `docs/REVERSE_ENGINEERING.md`.
 Sounds and first-person weapon models/animations are read at runtime from your own Half-Life install
 (`valve/sound`, `valve/models/v_*.mdl`); nothing is bundled. If a model is missing, a simple box stand-in is drawn.
+The HUD is Half-Life's (sprites from `valve/sprites`): rings show as health, Gamma's time limit sits in the suit slot.
 
 ## Controls
 | Action | Mouse/keyboard | Controller |
