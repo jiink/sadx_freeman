@@ -21,6 +21,7 @@ struct ModConfig
 	float hlSens = 3.0f;          // HL1 "sensitivity" cvar
 	float stickSens = 1.0f;
 	bool invertY = false;
+	bool wasd = true;             // WASD moves, Space jumps (first person)
 	float fov = 90.0f;            // HL1 default horizontal FOV
 	bool sounds = true;
 	float soundVolume = 0.35f;    // 0..1 master volume for HL sounds

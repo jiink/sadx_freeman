@@ -88,9 +88,13 @@ Gamma's acts: Final Egg 2, Emerald Coast 2, Windy Valley 0, Red Mountain 1, Hot 
 
 ## Input
 
-- `perG[0]` (`PDS_PERIPHERAL`, 0x3B0E7F0) is the controller state that game logic reads. Clearing bits in
-  `on/press/release/old` inside `OnInput` hides them from the game. That is how Gamma's own attack (B/X) and
-  the camera triggers are turned off.
+- `perG[0]` (`PDS_PERIPHERAL`, 0x3B0E7F0) is the controller state that game logic reads, but `Control` (0x40FDC0) rebuilds it
+  each frame by copying `*per[0]` (`ControllerPointers`, 0x3B0E77C; the raw pad the mod loader's input writes) and then
+  calls `WriteAnalogs`. The loader's `OnInput` runs *before* `Control`, so edit `*per[0]` there; edits to `perG` are
+  overwritten (and reading `perG` there gives last frame's input). *Confirmed from disassembly.*
+- The loader's built-in input maps keys to pad buttons itself (`mods/.modloader/extlib/SDL2/SDLconfig.ini`, `[Keyboard]`,
+  defaults in its `SDL2.cpp`: arrows = left stick, X = A, Z = B, A = X, S = Y, Q = LT, W = RT, Enter = Start). The game's
+  own keyboard settings don't apply under it. `mod.cpp` cancels whatever the loader bound to our keys and adds WASD/Space.
 - `WindowHandle` (0x3D0FD30) is the render window. Raw input (`WM_INPUT`) gave no mouse look in v0.1. Likely cause: other
   input mods re-register the process-wide raw mouse device, and the cursor was clipped to a 1px rect. We now read the cursor
   offset from the window centre each frame and re-centre it; the window subclass only handles `WM_MOUSEWHEEL`.

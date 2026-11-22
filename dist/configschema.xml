@@ -9,6 +9,9 @@
         <HelpText>Multiplier on controller look speed.</HelpText>
       </Property>
       <Property name="InvertY" type="bool" defaultvalue="False" display="Invert look up/down" />
+      <Property name="KeyboardMovement" type="bool" defaultvalue="True" display="WASD + Space">
+        <HelpText>In first person, WASD moves and Space jumps, whatever those keys are bound to in the mod loader's keyboard settings.</HelpText>
+      </Property>
     </Group>
     <Group name="View" display="View">
       <Property name="FOV" type="float" defaultvalue="90" min="0" max="150" display="Field of view">

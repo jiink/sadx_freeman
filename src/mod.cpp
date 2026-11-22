@@ -53,6 +53,7 @@ static void LoadConfig()
 	g_cfg.mouseSens = F("Controls", "MouseScale", 1.0f);
 	g_cfg.stickSens = F("Controls", "StickScale", 1.0f);
 	g_cfg.invertY = B("Controls", "InvertY", false);
+	g_cfg.wasd = B("Controls", "KeyboardMovement", true);
 	g_cfg.fov = F("View", "FOV", 90);
 	g_cfg.eyeHeight = F("View", "EyeHeight", 14.0f);
 	g_cfg.viewmodels = B("View", "Viewmodels", true);
@@ -161,6 +162,94 @@ static void UpdateCapture()
 
 static bool Key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
+// ------------------------------------------------------------------ keyboard movement
+// The mod loader turns keys into pad input itself (extlib/SDL2/SDLconfig.ini,
+// [Keyboard]), which is why the game's own key settings don't apply under it.
+// Its defaults put W on the right trigger, S on Y, A on X and Q on the left
+// trigger, so in first person those keys fired, switched weapons, etc.
+// Here we read the loader's bindings so we can cancel whatever it mapped our
+// keys to, then drive the left stick from WASD and jump (A) from Space.
+struct LoaderBind { const char* name; int def; unsigned buttons; int stick; }; // stick: 1 = left, 2 = right
+static const LoaderBind kLoaderBinds[] = {
+	{ "a", 88, Buttons_A, 0 }, { "b", 90, Buttons_B, 0 }, { "x", 65, Buttons_X, 0 }, { "y", 83, Buttons_Y, 0 },
+	{ "start", 13, Buttons_Start, 0 }, { "back", 86, Buttons_D, 0 },
+	{ "lefttrigger", 81, Buttons_L, 0 }, { "righttrigger", 87, Buttons_R, 0 },
+	{ "leftshoulder", 67, Buttons_C, 0 }, { "rightshoulder", 66, Buttons_Z, 0 },
+	{ "dpup", 104, Buttons_Up, 0 }, { "dpdown", 98, Buttons_Down, 0 }, { "dpleft", 100, Buttons_Left, 0 }, { "dpright", 102, Buttons_Right, 0 },
+	{ "-lefty", 38, 0, 1 }, { "+lefty", 40, 0, 1 }, { "-leftx", 37, 0, 1 }, { "+leftx", 39, 0, 1 },
+	{ "-righty", 73, 0, 2 }, { "+righty", 77, 0, 2 }, { "-rightx", 74, 0, 2 }, { "+rightx", 76, 0, 2 },
+};
+static const int kOurKeys[] = { 'W', 'A', 'S', 'D', VK_SPACE, 'Q', 'R', '1', '2', '3', '4', '5' };
+struct KeyEffect { unsigned buttons = 0; bool leftStick = false, rightStick = false; };
+static KeyEffect g_keyEffect[sizeof(kOurKeys) / sizeof(kOurKeys[0])];
+
+static void LoadLoaderBindings()
+{
+	char exe[MAX_PATH];
+	GetModuleFileNameA(nullptr, exe, MAX_PATH);
+	std::string dir = exe;
+	dir = dir.substr(0, dir.find_last_of("\\/") + 1);
+	std::string ini = dir + "mods\\.modloader\\extlib\\SDL2\\SDLconfig.ini";
+	if (GetFileAttributesA(ini.c_str()) == INVALID_FILE_ATTRIBUTES)
+		ini = dir + "SDLconfig.ini"; // loader falls back to the game folder
+	for (auto& b : kLoaderBinds)
+	{
+		// Same lookup the loader does: first matching binding in [Keyboard] wins.
+		int vk = GetPrivateProfileIntA("Keyboard", b.name, b.def, ini.c_str());
+		for (size_t k = 0; k < sizeof(kOurKeys) / sizeof(kOurKeys[0]); k++)
+		{
+			if (vk != kOurKeys[k]) continue;
+			KeyEffect& e = g_keyEffect[k];
+			if (e.buttons || e.leftStick || e.rightStick) continue;
+			e.buttons = b.buttons;
+			e.leftStick = b.stick == 1;
+			e.rightStick = b.stick == 2;
+		}
+	}
+}
+
+// Call before reading the pad: removes what the loader made of our keys.
+static void CancelLoaderKeys(PDS_PERIPHERAL& pad, bool focus)
+{
+	for (size_t k = 0; k < sizeof(kOurKeys) / sizeof(kOurKeys[0]); k++)
+	{
+		const KeyEffect& e = g_keyEffect[k];
+		if (!focus || !Key(kOurKeys[k])) continue;
+		pad.on &= ~e.buttons;
+		pad.press &= ~e.buttons;
+		if (e.buttons & Buttons_L) pad.l = 0;
+		if (e.buttons & Buttons_R) pad.r = 0;
+		if (e.leftStick) pad.x1 = pad.y1 = 0;
+		if (e.rightStick) pad.x2 = pad.y2 = 0;
+	}
+}
+
+// WASD -> left stick, Space -> A (jump). Leaves controller / arrow-key input alone otherwise.
+static void ApplyKeyboardMovement(PDS_PERIPHERAL& pad, bool focus)
+{
+	static bool prevSpace = false;
+	bool space = focus && Key(VK_SPACE);
+	if (focus)
+	{
+		int mx = (Key('D') ? 1 : 0) - (Key('A') ? 1 : 0);
+		int my = (Key('S') ? 1 : 0) - (Key('W') ? 1 : 0); // stick down is positive
+		if (mx || my)
+		{
+			float scale = (mx && my) ? 0.7071f : 1.0f;
+			pad.x1 = (short)(mx * 127 * scale);
+			pad.y1 = (short)(my * 127 * scale);
+		}
+	}
+	if (space)
+	{
+		pad.on |= Buttons_A;
+		if (!prevSpace) pad.press |= Buttons_A;
+	}
+	else if (prevSpace && !(pad.on & Buttons_A))
+		pad.release |= Buttons_A;
+	prevSpace = space;
+}
+
 // Developer > DebugKeys: runtime switches plus a readout of Gamma's collision state.
 static void DebugFrame()
 {
@@ -211,6 +300,7 @@ extern "C"
 		g_helper = &helperFunctions;
 		g_modPath = path;
 		LoadConfig();
+		LoadLoaderBindings();
 		SetupBoot();
 		Camera_Init();
 		Audio_Init();
@@ -226,7 +316,15 @@ extern "C"
 		static unsigned prevPad = 0;
 		InputState in{};
 		bool focus = GameFocused();
-		PDS_PERIPHERAL& pad = perG[0];
+		// Edit the source pad, not perG: the game's Control() (0x40FDC0) copies
+		// *per[0] into perG[0] after this hook and computes movement from it, so
+		// changes made to perG here would be overwritten.
+		PDS_PERIPHERAL& pad = per[0] ? *per[0] : perG[0];
+		if (FirstPersonActive() && g_cfg.wasd)
+		{
+			CancelLoaderKeys(pad, focus);
+			ApplyKeyboardMovement(pad, focus);
+		}
 		unsigned held = pad.on;
 
 		if (FirstPersonActive())

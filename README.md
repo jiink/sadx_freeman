@@ -18,7 +18,7 @@ The HUD is Half-Life's (sprites from `valve/sprites`): rings show as health, Gam
 | Weapon slots 1-5 (press again to cycle in slot) | 1-5 | |
 | Next / prev weapon | wheel | Y / B |
 | Last weapon | Q | |
-| Move / jump | your SADX bindings | left stick / A |
+| Move / jump | WASD / Space (arrows still work) | left stick / A |
 
 Slots: 1 crowbar · 2 pistol, .357 · 3 MP5 (+M203), shotgun, crossbow (alt = zoom) ·
 4 RPG (alt = laser guidance), tau cannon (hold alt = charge), gluon gun, hivehand ·
