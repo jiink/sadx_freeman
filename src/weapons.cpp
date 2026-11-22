@@ -1417,7 +1417,7 @@ void Weapons_Draw()
 
 void Weapons_DrawHud()
 {
-	if (!FirstPersonActive())
+	if (!FirstPersonActive() || GameState == 16)
 		return;
 	SetDebugFontSize(16);
 	int cols = HorizontalResolution / 16;

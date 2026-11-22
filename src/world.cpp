@@ -5,7 +5,6 @@
 
 // CCL list ids (colliwk::id), found by disassembling CCL_IsHitPlayer/CCL_IsHitBullet:
 // 0 = player, 1 = bullet (projectiles that hurt enemies), 4 = most enemies.
-static constexpr int kCclPlayer = 0;
 static constexpr int kCclBullet = 1;
 
 // Copied from Gamma's own missile hit sphere (sonic.exe 0x91BA7C): enemies already
@@ -61,46 +60,63 @@ TraceResult TraceWorld(const NJS_VECTOR& start, const NJS_VECTOR& end, float rad
 }
 
 // ------------------------------------------------------------------ targets
+// Some tasks reuse the taskwk slot for other data, so twp->cwp can be garbage
+// (crashed in v0.1 when robots spawned helpers on noticing the player). Only
+// trust collision blocks whose back-pointer (set by CCL_Init) is this task, and
+// guard the reads with SEH so one odd object can't take the game down.
+static bool EvalTarget(task* t, Target* out)
+{
+	__try
+	{
+		taskwk* twp = t->twp;
+		if (!twp || !t->exec)
+			return false;
+		colliwk* cwp = twp->cwp;
+		if (!cwp || cwp->mytask != t || !cwp->info || cwp->nbInfo == 0 || cwp->nbInfo > 64)
+			return false;
+		// Only things that look like enemies (list 4) or small/medium breakables.
+		if (cwp->id != 2 && cwp->id != 3 && cwp->id != 4)
+			return false;
+		// Use the biggest collision entry as the hit volume.
+		float best = 0;
+		NJS_VECTOR c = twp->pos;
+		for (int i = 0; i < cwp->nbInfo; i++)
+		{
+			const CCL_INFO& in = cwp->info[i];
+			float rad = in.a;
+			NJS_VECTOR cc = twp->pos + in.center;
+			if (in.form == CI_FORM_CYLINDER || in.form == CI_FORM_CYLINDER2 || in.form == CI_FORM_CAPSULE)
+			{
+				rad = fmaxf(in.a, in.b * 0.5f);
+				cc.y += in.b * 0.5f;
+			}
+			else if (in.form == CI_FORM_RECTANGLE || in.form == CI_FORM_RECTANGLE2 || in.form == CI_FORM_RECTANGLE3)
+			{
+				rad = fmaxf(in.a, fmaxf(in.b, in.c));
+			}
+			if (rad > best && rad < 200.0f)
+			{
+				best = rad;
+				c = cc;
+			}
+		}
+		if (!(best > 0))
+			return false;
+		*out = { t, c, best };
+		return true;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return false;
+	}
+}
+
 static void CollectFrom(task* t, Target* out, int max, int& n, int depth)
 {
 	for (; t && n < max; t = t->next)
 	{
-		taskwk* twp = t->twp;
-		if (twp && twp->cwp && twp->cwp->info && t->exec)
-		{
-			colliwk* cwp = twp->cwp;
-			if (cwp->id != kCclPlayer && cwp->id != kCclBullet)
-			{
-				// Use the biggest collision entry as the hit volume.
-				float best = 0;
-				NJS_VECTOR c = twp->pos;
-				for (int i = 0; i < cwp->nbInfo; i++)
-				{
-					CCL_INFO& in = cwp->info[i];
-					float rad = in.a;
-					NJS_VECTOR cc = twp->pos + in.center;
-					if (in.form == CI_FORM_CYLINDER || in.form == CI_FORM_CYLINDER2 || in.form == CI_FORM_CAPSULE)
-					{
-						rad = fmaxf(in.a, in.b * 0.5f);
-						cc.y += in.b * 0.5f;
-					}
-					else if (in.form == CI_FORM_RECTANGLE || in.form == CI_FORM_RECTANGLE2 || in.form == CI_FORM_RECTANGLE3)
-					{
-						rad = fmaxf(in.a, fmaxf(in.b, in.c));
-					}
-					if (rad > best && rad < 200.0f)
-					{
-						best = rad;
-						c = cc;
-					}
-				}
-				// Only things that look like enemies (list 4) or small/medium breakables.
-				if (best > 0 && (cwp->id == 4 || cwp->id == 3 || cwp->id == 2))
-				{
-					out[n++] = { t, c, best };
-				}
-			}
-		}
+		if (EvalTarget(t, &out[n]))
+			n++;
 		if (t->ctp && depth < 4)
 			CollectFrom(t->ctp, out, max, n, depth + 1);
 	}

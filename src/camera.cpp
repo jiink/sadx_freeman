@@ -12,7 +12,6 @@
 ViewState g_view;
 
 static FunctionHook<void, task*> Camera_t(Camera);
-static FunctionHook<void, task*> CameraDisplay_t(CameraDisplay);
 static FunctionHook<void, task*> E102Display_t(E102Display);
 
 static task* g_lastPlayer = nullptr;
@@ -111,19 +110,15 @@ static void __cdecl Camera_r(task* tp)
 	ApplyToCamera();
 }
 
-static void __cdecl CameraDisplay_r(task* tp)
-{
-	CameraDisplay_t.Original(tp);
-	// Re-assert our view in case anything between exec and display touched it.
-	ApplyToCamera();
-}
-
 // Gamma's body would block the view; draw our weapon/effects instead.
 static void __cdecl E102Display_r(task* tp)
 {
 	if (FirstPersonActive() && tp == playertp[0])
 	{
-		Weapons_Draw();
+		// While paused only display code runs; leave render state untouched so
+		// the pause menu draws normally (it was invisible in v0.1).
+		if (GameState != 16)
+			Weapons_Draw();
 		return;
 	}
 	E102Display_t.Original(tp);
@@ -132,7 +127,6 @@ static void __cdecl E102Display_r(task* tp)
 void Camera_Init()
 {
 	Camera_t.Hook(Camera_r);
-	CameraDisplay_t.Hook(CameraDisplay_r);
 	E102Display_t.Hook(E102Display_r);
 }
 

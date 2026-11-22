@@ -18,6 +18,9 @@ gets wrong.
 - Reading data from the exe: `.data` starts at VA `0x892000`, which is file offset `0x492000`, so
   `file_offset = va - 0x892000 + 0x492000`. `.rdata` starts at VA `0x7DB000`, file offset `0x3DB000`.
   `tools/readdata.py <hex va> <bytes>` prints a hex dump.
+- Crashes in our DLL: the mod loader writes `CrashDump/<date>/*.dmp` + `*_extra_info_*.txt` in the game folder.
+  Get the module base from the dump's module list, compute `RVA = crash_addr - base`, then disassemble
+  `build/HalfLifeGamma.dll` at `0x10000000 + RVA` (preferred base). `build.sh` also writes `build/HalfLifeGamma.map`.
 - Calling convention: almost everything is `__cdecl`, with arguments pushed right to left. So in
   `push A; push B; push C; push D; call f` the last value pushed (D) is the **first** argument.
 
@@ -43,6 +46,10 @@ gets wrong.
 - To list possible hit targets, walk `ObjectListThing[0..7]` (0x3ABDBC4, the task list heads),
   following `next` and `ctp` (children). Keep tasks that have `twp->cwp` with an id other than 0 or 1.
   *Assumed:* this works, but the in-game hit rate hasn't been checked.
+- **`twp->cwp` is not always a real colliwk.** *Confirmed by crash (v0.1):* Final Egg robots spawn helper tasks
+  when they notice the player, and reading `cwp->info` on those faulted. A real colliwk has
+  `cwp->mytask == owning task` (CCL_Init writes it at +0x9C). Check that, sanity-check `nbInfo`, and wrap the
+  reads in SEH (`world.cpp` `EvalTarget`).
 
 ## Camera
 
