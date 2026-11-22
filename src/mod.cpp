@@ -209,14 +209,32 @@ static void LoadLoaderBindings()
 }
 
 // Call before reading the pad: removes what the loader made of our keys.
+// The loader updates its pad from WM_KEYUP messages, which can land a frame or
+// more after GetAsyncKeyState already reports the key as up. So after a release
+// keep cancelling until the loader has dropped the binding too (capped, in case
+// a controller is holding the same button).
 static void CancelLoaderKeys(PDS_PERIPHERAL& pad, bool focus)
 {
+	static int linger[sizeof(kOurKeys) / sizeof(kOurKeys[0])] = {};
 	for (size_t k = 0; k < sizeof(kOurKeys) / sizeof(kOurKeys[0]); k++)
 	{
 		const KeyEffect& e = g_keyEffect[k];
-		if (!focus || !Key(kOurKeys[k])) continue;
+		bool down = focus && Key(kOurKeys[k]);
+		if (down)
+			linger[k] = 15; // frames to keep cancelling after release
+		else if (linger[k] > 0)
+		{
+			bool stillSet = (pad.on & e.buttons) != 0 || ((e.buttons & Buttons_L) && pad.l) || ((e.buttons & Buttons_R) && pad.r);
+			if (!stillSet && !e.leftStick && !e.rightStick)
+				linger[k] = 0;
+			else
+				linger[k]--;
+		}
+		if (!down && linger[k] <= 0)
+			continue;
 		pad.on &= ~e.buttons;
 		pad.press &= ~e.buttons;
+		pad.release &= ~e.buttons;
 		if (e.buttons & Buttons_L) pad.l = 0;
 		if (e.buttons & Buttons_R) pad.r = 0;
 		if (e.leftStick) pad.x1 = pad.y1 = 0;
