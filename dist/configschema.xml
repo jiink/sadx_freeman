@@ -13,18 +13,29 @@
         <HelpText>In first person, WASD moves and Space jumps, whatever those keys are bound to in the mod loader's keyboard settings.</HelpText>
       </Property>
     </Group>
+    <Group name="Characters" display="Characters">
+      <Property name="FirstPersonGamma" type="bool" defaultvalue="True" display="Gamma in first person">
+        <HelpText>Play E-102 Gamma in first person with the Half-Life arsenal.</HelpText>
+      </Property>
+      <Property name="FirstPersonSonic" type="bool" defaultvalue="True" display="Sonic in first person">
+        <HelpText>Play Sonic in first person with the Half-Life arsenal. His action button (spin dash, light speed dash) is Ctrl on the keyboard and B on a controller.</HelpText>
+      </Property>
+      <Property name="SonicEyeHeight" type="float" defaultvalue="14" min="0" max="30" display="Sonic eye height">
+        <HelpText>Camera height above Sonic's feet, in SADX units.</HelpText>
+      </Property>
+    </Group>
     <Group name="View" display="View">
       <Property name="FOV" type="float" defaultvalue="90" min="0" max="150" display="Field of view">
         <HelpText>Horizontal field of view in degrees (90 = Half-Life default). 0 keeps the game's own FOV.</HelpText>
       </Property>
-      <Property name="EyeHeight" type="float" defaultvalue="14" min="0" max="40" display="Eye height">
+      <Property name="EyeHeight" type="float" defaultvalue="14" min="0" max="40" display="Gamma eye height">
         <HelpText>Camera height above Gamma's feet, in SADX units.</HelpText>
       </Property>
       <Property name="Viewmodels" type="bool" defaultvalue="True" display="Half-Life weapon models">
         <HelpText>Show the first-person weapon models and animations from your Half-Life install. When off (or if a model is missing), simple box shapes are drawn instead.</HelpText>
       </Property>
       <Property name="HalfLifeHud" type="bool" defaultvalue="True" display="Half-Life HUD">
-        <HelpText>Half-Life's HUD (sprites from your install): rings in the health slot, Gamma's time limit in the suit slot, ammo, weapon menu and crosshairs. Replaces SADX's ring/time/lives/score display.</HelpText>
+        <HelpText>Half-Life's HUD (sprites from your install): rings in the health slot, the stage clock in the suit slot (Gamma's time limit drains it), ammo, weapon menu and crosshairs. Replaces SADX's ring/time/lives/score display.</HelpText>
       </Property>
       <Property name="ViewmodelFOV" type="float" defaultvalue="90" min="50" max="130" display="Weapon model FOV">
         <HelpText>Field of view used to draw the weapon model, Half-Life style (90 = Half-Life default).</HelpText>
@@ -41,14 +52,15 @@
     </Group>
     <Group name="Developer" display="Developer">
       <Property name="BootToLevel" type="bool" defaultvalue="False" display="Boot straight into a stage">
-        <HelpText>Skip the menus and start in the stage below as Gamma. Handy for testing.</HelpText>
+        <HelpText>Skip the menus and start in the stage below as the character below. Handy for testing.</HelpText>
       </Property>
+      <Property name="Character" type="Character" defaultvalue="6" display="Character" />
       <Property name="DebugKeys" type="bool" defaultvalue="False" display="Debug keys (F5-F8)">
         <HelpText>Shows a collision readout and lets F5-F8 switch parts of the mod off while playing, to track down bugs.</HelpText>
       </Property>
       <Property name="Level" type="Level" defaultvalue="10" display="Stage" />
       <Property name="Act" type="int" defaultvalue="-1" min="-1" max="5" display="Act">
-        <HelpText>-1 picks the act Gamma plays in that stage.</HelpText>
+        <HelpText>-1 picks the character's own act: Gamma's act in his stages, the first act for Sonic.</HelpText>
       </Property>
     </Group>
   </Groups>
@@ -56,9 +68,19 @@
     <Enum name="Level">
       <EnumMember name="1" display="Emerald Coast" />
       <EnumMember name="2" display="Windy Valley" />
+      <EnumMember name="3" display="Twinkle Park (Sonic)" />
+      <EnumMember name="4" display="Speed Highway (Sonic)" />
       <EnumMember name="5" display="Red Mountain" />
+      <EnumMember name="6" display="Sky Deck (Sonic)" />
+      <EnumMember name="7" display="Lost World (Sonic)" />
+      <EnumMember name="8" display="Ice Cap (Sonic)" />
+      <EnumMember name="9" display="Casinopolis (Sonic)" />
       <EnumMember name="10" display="Final Egg" />
-      <EnumMember name="12" display="Hot Shelter" />
+      <EnumMember name="12" display="Hot Shelter (Gamma)" />
+    </Enum>
+    <Enum name="Character">
+      <EnumMember name="6" display="Gamma" />
+      <EnumMember name="0" display="Sonic" />
     </Enum>
   </Enums>
 </ConfigSchema>

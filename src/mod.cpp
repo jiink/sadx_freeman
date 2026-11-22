@@ -47,6 +47,11 @@ static void LoadConfig()
 	};
 	g_cfg.debugKeys = B("Developer", "DebugKeys", false);
 	g_cfg.bootToLevel = B("Developer", "BootToLevel", false);
+	g_cfg.bootCharacter = (int)F("Developer", "Character", Characters_Gamma);
+	if (g_cfg.bootCharacter != Characters_Sonic) g_cfg.bootCharacter = Characters_Gamma;
+	g_cfg.fpGamma = B("Characters", "FirstPersonGamma", true);
+	g_cfg.fpSonic = B("Characters", "FirstPersonSonic", true);
+	g_cfg.eyeHeightSonic = F("Characters", "SonicEyeHeight", 14.0f);
 	g_cfg.level = (int)F("Developer", "Level", LevelIDs_FinalEgg);
 	g_cfg.act = (int)F("Developer", "Act", -1);
 	g_cfg.hlSens = F("Controls", "Sensitivity", 3.0f);
@@ -71,7 +76,9 @@ static void SetupBoot()
 		return;
 	// Same patches the mod loader's TestSpawn (-l/-a/-c) applies.
 	int act = g_cfg.act;
-	if (act < 0)
+	if (act < 0 && g_cfg.bootCharacter == Characters_Sonic)
+		act = 0; // Sonic starts every one of his stages in its first act
+	else if (act < 0)
 	{
 		// Auto: the act Gamma actually plays in each of his stages.
 		switch (g_cfg.level)
@@ -86,7 +93,7 @@ static void SetupBoot()
 	}
 	CurrentLevel = (Sint16)g_cfg.level;
 	CurrentAct = (Sint8)act;
-	CurrentCharacter = Characters_Gamma;
+	CurrentCharacter = (Sint8)g_cfg.bootCharacter;
 	WriteData<5>(reinterpret_cast<void*>(0x00415007), static_cast<uint8_t>(0x90u)); // keep CurrentCharacter
 	WriteJump(LoadPlayerMotionData, (void*)0x5034A0);
 	WriteData(reinterpret_cast<GameModes*>(0x0040C10C), GameModes_Trial);         // skip menus
@@ -179,7 +186,7 @@ static const LoaderBind kLoaderBinds[] = {
 	{ "-lefty", 38, 0, 1 }, { "+lefty", 40, 0, 1 }, { "-leftx", 37, 0, 1 }, { "+leftx", 39, 0, 1 },
 	{ "-righty", 73, 0, 2 }, { "+righty", 77, 0, 2 }, { "-rightx", 74, 0, 2 }, { "+rightx", 76, 0, 2 },
 };
-static const int kOurKeys[] = { 'W', 'A', 'S', 'D', VK_SPACE, 'Q', 'R', '1', '2', '3', '4', '5' };
+static const int kOurKeys[] = { 'W', 'A', 'S', 'D', VK_SPACE, 'Q', 'R', '1', '2', '3', '4', '5', VK_LCONTROL, VK_RCONTROL };
 struct KeyEffect { unsigned buttons = 0; bool leftStick = false, rightStick = false; };
 static KeyEffect g_keyEffect[sizeof(kOurKeys) / sizeof(kOurKeys[0])];
 
@@ -268,6 +275,21 @@ static void ApplyKeyboardMovement(PDS_PERIPHERAL& pad, bool focus)
 	prevSpace = space;
 }
 
+// Sonic's action button (B) from Ctrl, HL's crouch key.
+static void ApplyActionKey(PDS_PERIPHERAL& pad, bool focus)
+{
+	static bool prev = false;
+	bool ctrl = focus && Key(VK_CONTROL);
+	if (ctrl)
+	{
+		pad.on |= Buttons_B;
+		if (!prev) pad.press |= Buttons_B;
+	}
+	else if (prev && !(pad.on & Buttons_B))
+		pad.release |= Buttons_B;
+	prev = ctrl;
+}
+
 // Developer > DebugKeys: runtime switches plus a readout of Gamma's collision state.
 static void DebugFrame()
 {
@@ -348,6 +370,9 @@ extern "C"
 		if (FirstPersonActive())
 		{
 			// Controller: R = fire, L = alt-fire, X = reload, Y = next weapon, B = previous weapon.
+			// Sonic needs B for his action (spin dash, light speed dash), so for him
+			// B goes to the game and Ctrl (HL's crouch key) presses it too.
+			bool sonic = CurrentCharacter == Characters_Sonic;
 			bool padFire = (held & Buttons_R) || pad.r > 128;
 			bool padAlt = (held & Buttons_L) || pad.l > 128;
 			bool padReload = (held & Buttons_X) != 0;
@@ -356,7 +381,7 @@ extern "C"
 			in.reload = padReload || (focus && Key('R'));
 			unsigned pressedPad = held & ~prevPad;
 			if (pressedPad & Buttons_Y) in.cycle = 1;
-			if (pressedPad & Buttons_B) in.cycle = -1;
+			if ((pressedPad & Buttons_B) && !sonic) in.cycle = -1;
 			if (focus)
 			{
 				for (int k = 1; k <= 5; k++)
@@ -378,9 +403,14 @@ extern "C"
 			g_rightX = pad.x2;
 			g_rightY = pad.y2;
 
+			if (sonic)
+				ApplyActionKey(pad, focus);
+
 			// Gamma's own arm-cannon/lock-on lives on B/X; triggers rotate the stock camera.
-			// Strip them so only the HL arsenal reacts.
-			const unsigned strip = Buttons_B | Buttons_X | Buttons_Y | Buttons_L | Buttons_R | Buttons_C | Buttons_D | Buttons_Z;
+			// Strip them so only the HL arsenal reacts (Sonic keeps B for his action).
+			unsigned strip = Buttons_X | Buttons_Y | Buttons_L | Buttons_R | Buttons_C | Buttons_D | Buttons_Z;
+			if (!sonic)
+				strip |= Buttons_B;
 			pad.on &= ~strip;
 			pad.press &= ~strip;
 			pad.release &= ~strip;

@@ -3,9 +3,9 @@
 // name). Nothing is bundled.
 //
 // Layout, colours and fade timings follow the Half-Life client HUD: health
-// bottom-left (here: rings), suit/armour next to it (here: Gamma's time
-// limit), ammo bottom-right, the bucket weapon menu top-left and the weapon's
-// crosshair in the middle. SADX's own ring/time/lives/score display is hidden
+// bottom-left (here: rings), suit/armour next to it (here: the stage clock,
+// Gamma's time limit draining the suit), ammo bottom-right, the bucket weapon
+// menu top-left and the weapon's crosshair in the middle. SADX's own ring/time/lives/score display is hidden
 // while this one is active.
 #include "common.h"
 #include "d3d8.h"
@@ -337,12 +337,16 @@ static void DrawHealth()
 	Fill(x, y, g_digitW / 10 > 0 ? g_digitW / 10 : 1, g_fontH, kYellow, a);
 }
 
-// Gamma's time limit in the suit/armour slot: the suit icon drains as time runs out.
+// Stage clock in the suit/armour slot. For Gamma it's his time limit, and the
+// suit icon drains as it runs out.
 static void DrawTime()
 {
 	int secs = TimeMinutes * 60 + TimeSeconds;
+	// Gamma's clock counts down (a time limit); everyone else's counts up, so for
+	// them the suit stays full and never turns red.
+	bool countdown = CurrentCharacter == Characters_Gamma;
 	if (g_lastTime < 0 || secs > g_timeMax) g_timeMax = secs > 0 ? secs : 1;
-	if (g_lastTime >= 0 && secs > g_lastTime + 1) g_timeFade = kFadeTime; // bonus time added
+	if (countdown && g_lastTime >= 0 && secs > g_lastTime + 1) g_timeFade = kFadeTime; // bonus time added
 	g_lastTime = secs;
 	int a = kMinAlpha;
 	if (g_timeFade > 0)
@@ -350,7 +354,7 @@ static void DrawTime()
 		g_timeFade = fmaxf(0, g_timeFade - g_dt * 20.0f);
 		a = kMinAlpha + (int)(g_timeFade / kFadeTime * 128);
 	}
-	bool low = secs <= 15;
+	bool low = countdown && secs <= 15;
 	uint32_t rgb = Scale(low ? 0xFA0000 : kYellow, low ? 255 : a);
 
 	const SprRect& empty = Hud("suit_empty");
@@ -359,7 +363,7 @@ static void DrawTime()
 	int x = g_scrW / 5;
 	int off = empty.h / 6;
 	DrawSpr(empty, x, y - off, rgb);
-	float frac = fminf(fmaxf((float)secs / g_timeMax, 0), 1);
+	float frac = countdown ? fminf(fmaxf((float)secs / g_timeMax, 0), 1) : 1.0f;
 	DrawSpr(full, x, y - off, rgb, (int)(full.h * (1.0f - frac)));
 	x += empty.w;
 	y += (int)(g_fontH * 0.2f);

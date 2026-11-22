@@ -1,4 +1,4 @@
-// First-person camera layered over the stock SADX camera system.
+// First-person camera (Gamma and Sonic) layered over the stock SADX camera system.
 //
 // The stock camera task still runs every frame (events, act changes and camera
 // layouts keep working), but it runs on its *own* saved state so it never gets
@@ -14,29 +14,30 @@ ViewState g_view;
 
 static FunctionHook<void, task*> Camera_t(Camera);
 static FunctionHook<void, task*> E102Display_t(E102Display);
+static FunctionHook<void, task*> SonicDisplay_t(SonicDisplay);
 static FunctionHook<void, NJS_OBJECT*, LATE> LateDrawObject_t(late_DrawObject);
 static bool g_dropLateDraws = false;
 
-// Drops models queued for the late (transparent) pass while Gamma draws invisibly.
+// Drops models queued for the late (transparent) pass while the player draws invisibly.
 static void __cdecl LateDrawObject_r(NJS_OBJECT* obj, LATE flags)
 {
 	if (!g_dropLateDraws)
 		LateDrawObject_t.Original(obj, flags);
 }
 
-// Gamma's display routine isn't only drawing: it also writes gameplay state the
-// rest of the frame depends on. Most importantly it updates p.height
-// (playerwk+0x110) from his head bone each frame, and his "person" collision
-// shape uses that, so with the routine skipped rings, springs and other objects
-// stopped noticing him. So run it every frame, but with colour and depth writes
-// switched off at the device. The game never changes ZENABLE or
-// COLORWRITEENABLE itself, so its render-state caches are unaffected.
-static void DrawGammaInvisible(task* tp)
+// A player's display routine isn't only drawing: it also writes gameplay state
+// the rest of the frame depends on. Gamma's updates p.height (playerwk+0x110)
+// from his head bone each frame, and his "person" collision shape uses that, so
+// with the routine skipped rings, springs and other objects stopped noticing
+// him. Sonic's is treated the same way. So run it every frame, but with colour
+// and depth writes switched off at the device. The game never changes ZENABLE
+// or COLORWRITEENABLE itself, so its render-state caches are unaffected.
+static void DrawInvisible(FunctionHook<void, task*>& display, task* tp)
 {
 	void* d = Direct3D_Device;
 	if (!d)
 	{
-		E102Display_t.Original(tp);
+		display.Original(tp);
 		return;
 	}
 	DWORD colorWrite = 0xF, zEnable = TRUE;
@@ -45,7 +46,7 @@ static void DrawGammaInvisible(task* tp)
 	VCall<HRESULT>(d, dev::SetRenderState, D3DRS_COLORWRITEENABLE, (DWORD)0);
 	VCall<HRESULT>(d, dev::SetRenderState, D3DRS_ZENABLE, (DWORD)FALSE);
 	g_dropLateDraws = true;
-	E102Display_t.Original(tp);
+	display.Original(tp);
 	g_dropLateDraws = false;
 	VCall<HRESULT>(d, dev::SetRenderState, D3DRS_COLORWRITEENABLE, colorWrite);
 	VCall<HRESULT>(d, dev::SetRenderState, D3DRS_ZENABLE, zEnable);
@@ -88,7 +89,7 @@ bool FirstPersonActive()
 {
 	if (!playertwp[0] || !playertp[0] || !camera_twp)
 		return false;
-	if (CurrentCharacter != Characters_Gamma)
+	if (!FirstPersonCharacter(CurrentCharacter))
 		return false;
 	if (IsEventCamera() || Camera_Mode != 0) // event camera or scripted camera action
 		return false;
@@ -103,7 +104,8 @@ static void UpdateBasis()
 	g_view.right = Norm(Cross(g_view.fwd, V3(0, 1, 0)));
 	g_view.up = Cross(g_view.right, g_view.fwd);
 	taskwk* ptwp = playertwp[0];
-	g_view.eye = ptwp->pos + V3(0, g_cfg.eyeHeight, 0);
+	float eye = CurrentCharacter == Characters_Sonic ? g_cfg.eyeHeightSonic : g_cfg.eyeHeight;
+	g_view.eye = ptwp->pos + V3(0, eye, 0);
 }
 
 static void ApplyToCamera()
@@ -148,29 +150,43 @@ static void __cdecl Camera_r(task* tp)
 		ApplyToCamera();
 }
 
-// Gamma's body would block the view: run his display invisibly, then draw our
-// weapon/effects.
-static void __cdecl E102Display_r(task* tp)
+// The player's body would block the view: run its display invisibly, then draw
+// our weapon/effects.
+static void PlayerDisplay(FunctionHook<void, task*>& display, task* tp)
 {
 	if (FirstPersonActive() && tp == playertp[0])
 	{
 		if (g_dbg.drawGamma)
-			E102Display_t.Original(tp); // F5 debug: show him
+			display.Original(tp); // F5 debug: show the body
 		else
-			DrawGammaInvisible(tp);
+			DrawInvisible(display, tp);
 		// While paused only display code runs; leave our effects out so the
 		// pause menu draws normally (it was invisible in v0.1).
 		if (GameState != 16)
 			Weapons_Draw();
 		return;
 	}
-	E102Display_t.Original(tp);
+	display.Original(tp);
+}
+
+static void __cdecl E102Display_r(task* tp) { PlayerDisplay(E102Display_t, tp); }
+static void __cdecl SonicDisplay_r(task* tp) { PlayerDisplay(SonicDisplay_t, tp); }
+
+bool FirstPersonCharacter(int character)
+{
+	switch (character)
+	{
+	case Characters_Gamma: return g_cfg.fpGamma;
+	case Characters_Sonic: return g_cfg.fpSonic;
+	default: return false;
+	}
 }
 
 void Camera_Init()
 {
 	Camera_t.Hook(Camera_r);
 	E102Display_t.Hook(E102Display_r);
+	SonicDisplay_t.Hook(SonicDisplay_r);
 	LateDrawObject_t.Hook(LateDrawObject_r);
 }
 

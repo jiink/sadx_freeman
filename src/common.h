@@ -17,6 +17,10 @@ struct ModConfig
 	bool debugKeys = false;       // dev: F5-F8 toggles + collision readout
 	bool bootToLevel = false;     // dev shortcut: skip menus and load straight into `level`
 	float eyeHeight = 14.0f;      // camera height above Gamma's origin
+	float eyeHeightSonic = 14.0f; // same for Sonic
+	bool fpGamma = true;          // first person when playing these characters
+	bool fpSonic = true;
+	int bootCharacter = Characters_Gamma;
 	float mouseSens = 1.0f;       // multiplier on 0.022 deg/count (HL1 m_yaw)
 	float hlSens = 3.0f;          // HL1 "sensitivity" cvar
 	float stickSens = 1.0f;
@@ -35,7 +39,7 @@ extern ModConfig g_cfg;
 // Developer > DebugKeys: F5-F8 switch parts of the mod off at runtime to bisect bugs.
 struct DebugToggles
 {
-	bool drawGamma = false;   // F5: run Gamma's own display routine too
+	bool drawGamma = false;   // F5: draw the player's body (Gamma or Sonic) normally
 	bool stockCamera = false; // F6: don't override the camera
 	bool noWeapons = false;   // F7: skip all weapon logic (no traces, no target scans)
 	bool sadxHud = false;     // F8: SADX's HUD instead of HL's
@@ -77,6 +81,7 @@ extern ViewState g_view;
 void Camera_Init();
 void Camera_Frame();                 // mouse/stick look, called from OnFrame
 bool FirstPersonActive();            // true while we own the camera
+bool FirstPersonCharacter(int character); // supported and enabled in config
 NJS_VECTOR DirFromAngles(float yaw, float pitch);
 void AddViewPunch(float degrees);
 
