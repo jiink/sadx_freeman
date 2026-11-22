@@ -1,7 +1,12 @@
 // First-person camera layered over the stock SADX camera system.
-// The game camera still runs every frame (so its internal state, events and
-// act transitions keep working); we just overwrite the resulting camera
-// position/angle with an eye-level view before it is used for rendering.
+//
+// The stock camera task still runs every frame (events, act changes and camera
+// layouts keep working), but it runs on its *own* saved state so it never gets
+// dragged into Gamma's head. After it finishes we put our eye position/angles
+// into camera_twp, where the rest of the frame (player input direction, sound,
+// culling) reads them, and rebuild the view ourselves with the game's
+// view-setup routine (0x435600). The stock camera calls that routine inside its
+// exec, so overwriting camera_twp afterwards is not enough by itself.
 #include "common.h"
 
 ViewState g_view;
@@ -11,11 +16,26 @@ static FunctionHook<void, task*> CameraDisplay_t(CameraDisplay);
 static FunctionHook<void, task*> E102Display_t(E102Display);
 
 static task* g_lastPlayer = nullptr;
-static Angle g_gameFov = 0;
 
-// Mouse deltas accumulated by the window hook in mod.cpp.
-extern long g_mouseDX, g_mouseDY;
+// Stock camera state, preserved across frames while we own the view.
+static taskwk* g_stockTwp = nullptr;
+static NJS_VECTOR g_stockPos{};
+static Angle3 g_stockAng{};
+
 short g_rightX = 0, g_rightY = 0; // right stick, captured in OnInput
+extern long g_mouseDX, g_mouseDY; // cursor deltas gathered in mod.cpp
+
+// usercall void SetCameraView(taskwk* twp@<eax>): builds the view matrix and
+// sets View (0x3AAD0A0) from twp->ang (Y, then X, then -Z) and twp->pos.
+static const void* const kSetCameraView = (void*)0x435600;
+static void SetCameraView(taskwk* twp)
+{
+	__asm
+	{
+		mov eax, twp
+		call kSetCameraView
+	}
+}
 
 NJS_VECTOR DirFromAngles(float yaw, float pitch)
 {
@@ -34,9 +54,9 @@ bool FirstPersonActive()
 		return false;
 	if (CurrentCharacter != Characters_Gamma)
 		return false;
-	if (IsEventCamera())
+	if (IsEventCamera() || Camera_Mode != 0) // event camera or scripted camera action
 		return false;
-	// 15 = normal gameplay, 16 = paused (keep the view while paused).
+	// 15 = normal gameplay, 16 = paused (keep the view while paused), 4 = level start.
 	return GameState == 15 || GameState == 16 || GameState == 4;
 }
 
@@ -60,25 +80,42 @@ static void ApplyToCamera()
 	camera_twp->ang.y = RadToAng(g_view.yaw);
 	camera_twp->ang.z = 0;
 
-	Angle fov = g_gameFov;
 	if (g_cfg.fov > 0)
-		fov = RadToAng(g_cfg.fov * kPi / 180.0f);
-	if (g_view.zoomFov > 0 && fov)
-		fov = (Angle)((float)fov * g_view.zoomFov / 90.0f);
-	if (fov && (g_cfg.fov > 0 || g_view.zoomFov > 0))
-		njSetPerspective(fov);
+	{
+		float fov = g_cfg.fov;
+		if (g_view.zoomFov > 0)
+			fov = g_view.zoomFov;
+		njSetPerspective(RadToAng(fov * kPi / 180.0f));
+	}
+	SetCameraView(camera_twp);
 }
 
 static void __cdecl Camera_r(task* tp)
 {
+	bool fp = FirstPersonActive();
+	if (camera_twp != g_stockTwp)
+		g_stockTwp = nullptr; // new camera task (level load): nothing to restore
+	if (fp && g_stockTwp)
+	{
+		// Give the stock camera back its own state so its smoothing doesn't drift.
+		camera_twp->pos = g_stockPos;
+		camera_twp->ang = g_stockAng;
+	}
 	Camera_t.Original(tp);
+	if (camera_twp)
+	{
+		g_stockTwp = camera_twp;
+		g_stockPos = camera_twp->pos;
+		g_stockAng = camera_twp->ang;
+	}
 	ApplyToCamera();
 }
 
 static void __cdecl CameraDisplay_r(task* tp)
 {
-	ApplyToCamera();
 	CameraDisplay_t.Original(tp);
+	// Re-assert our view in case anything between exec and display touched it.
+	ApplyToCamera();
 }
 
 // Gamma's body would block the view; draw our weapon/effects instead.
@@ -110,7 +147,6 @@ void Camera_Frame()
 			g_view.yaw = AngToRad(playertwp[0]->ang.y - 0x4000);
 			g_view.pitch = 0;
 			g_view.punchPitch = 0;
-			g_gameFov = GetHorizontalFOV_BAMS();
 			Weapons_Reset();
 			World_Reset();
 		}
@@ -129,10 +165,20 @@ void Camera_Frame()
 	g_mouseDX = g_mouseDY = 0;
 
 	// Right stick (cl_yawspeed / cl_pitchspeed style, deg/sec)
-	float sx = g_rightX / 128.0f, sy = g_rightY / 128.0f;
-	if (fabsf(sx) < 0.15f) sx = 0;
-	if (fabsf(sy) < 0.15f) sy = 0;
+	// Right stick: proportional with a rescaled deadzone and a power curve, so small
+	// deflections give fine aim and full deflection turns at cl_yawspeed-like rates.
+	// The pad range depends on the input mod (+-128 or +-32768), so normalise either.
+	auto Axis = [](short raw) {
+		float v = (float)raw / ((raw > 256 || raw < -256) ? 32768.0f : 128.0f);
+		float a = fminf(fabsf(v), 1.0f);
+		const float dz = 0.12f;
+		if (a < dz) return 0.0f;
+		a = (a - dz) / (1.0f - dz);
+		return copysignf(a * a, v);
+	};
+	float sx = Axis(g_rightX), sy = Axis(g_rightY);
 	dyaw -= sx * 210.0f / 60.0f * g_cfg.stickSens * zoomScale;
+	// Stick down is positive on SADX pads, so pushing up (negative) looks up.
 	dpitch -= sy * 150.0f / 60.0f * g_cfg.stickSens * zoomScale * (g_cfg.invertY ? -1.0f : 1.0f);
 
 	g_view.yaw += dyaw * (kPi / 180.0f);

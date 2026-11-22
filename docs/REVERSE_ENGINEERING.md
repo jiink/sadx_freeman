@@ -51,10 +51,21 @@ gets wrong.
     forward = `(-sin y·cos x, sin x, -cos y·cos x)`.
   - `ang.x = atan2(tgt.y - cam.y, horizontal_dist)`, so **positive pitch looks up**.
   - Angles are BAMS: `0x10000` = 360°.
-- `CameraDisplay` (0x4370F0) is just a 5-byte `jmp 0x436CD0`. `Camera` exec (0x438090) also calls 0x436CD0.
-  We hook both and overwrite `camera_twp->pos/ang` after the stock camera has run, so its internal
-  state, events and act changes keep working. *Assumed:* the view is built from `camera_twp`
-  at display time.
+- **The view is built inside the camera exec, not at display time.** *Confirmed in-game (v0.1
+  showed the stock camera) and from disassembly.* `usercall SetCameraView(taskwk* twp@<eax>)` at
+  **0x435600** does njPushMatrix, rotate Y by `ang.y`, X by `ang.x`, Z by `-ang.z`, and writes
+  `View` (0x3AAD0A0) from `twp->pos` + a shake offset at 0x3B2CB70. `Camera` exec (0x438090) calls it
+  at 0x438140 / 0x4381E8 with `eax = camera twp`. If `Camera_Mode` (0x3B2C6C4) != 0 it plays a
+  scripted camera action instead.
+  So writing `camera_twp` after exec is not enough: call 0x435600 yourself afterwards (see `camera.cpp`).
+- `CameraDisplay` (0x4370F0) is a 5-byte `jmp 0x436CD0`. 0x436CD0 is the underwater-filter /
+  nearby-geometry check, **not** the view setup.
+- If you overwrite `camera_twp->pos/ang` every frame, the stock camera starts its next update from your
+  values (so it drifts and follows the player's facing). Save the stock values after exec and restore them
+  before the next exec so its smoothing stays on its own track.
+- The stock right-stick camera rotates at a fixed speed ("binary" feel), and its vertical direction
+  is the opposite of what an FPS player expects. Keep this in mind when the stock camera is still
+  visible.
 - Converting player facing to camera yaw: a player's forward is `(cos θ, 0, -sin θ)` for `ang.y = θ`,
   so `camera yaw = θ - 0x4000`. *Assumed.*
 
@@ -73,7 +84,9 @@ Gamma's acts: Final Egg 2, Emerald Coast 2, Windy Valley 0, Red Mountain 1, Hot 
 - `perG[0]` (`PDS_PERIPHERAL`, 0x3B0E7F0) is the controller state that game logic reads. Clearing bits in
   `on/press/release/old` inside `OnInput` hides them from the game. That is how Gamma's own attack (B/X) and
   the camera triggers are turned off.
-- `WindowHandle` (0x3D0FD30) is the render window. We subclass it to receive `WM_INPUT` (raw mouse).
+- `WindowHandle` (0x3D0FD30) is the render window. Raw input (`WM_INPUT`) gave no mouse look in v0.1. Likely cause: other
+  input mods re-register the process-wide raw mouse device, and the cursor was clipped to a 1px rect. We now read the cursor
+  offset from the window centre each frame and re-centre it; the window subclass only handles `WM_MOUSEWHEEL`.
 
 ## Geometry traces
 

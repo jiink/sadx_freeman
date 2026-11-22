@@ -7,7 +7,6 @@ std::string g_modPath;
 InputState g_in{};
 long g_mouseDX = 0, g_mouseDY = 0;
 static long g_wheel = 0;
-static bool g_mouseLeft = false, g_mouseRight = false;
 static WNDPROC g_origWndProc = nullptr;
 static HWND g_hookedWnd = nullptr;
 static bool g_captured = false;
@@ -41,7 +40,7 @@ static void LoadConfig()
 	g_cfg.mouseSens = F("MouseScale", 1.0f);
 	g_cfg.stickSens = F("StickScale", 1.0f);
 	g_cfg.invertY = F("InvertY", 0) != 0;
-	g_cfg.fov = F("FOV", 0);
+	g_cfg.fov = F("FOV", 90);
 	g_cfg.sounds = F("Sounds", 1) != 0;
 	g_cfg.hlPath = S("HalfLifePath", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life");
 }
@@ -60,35 +59,16 @@ static void SetupBoot()
 	WriteData(reinterpret_cast<GameModes*>(0x0040C10C), GameModes_Trial);         // skip menus
 }
 
-// ------------------------------------------------------------------ raw mouse
+// ------------------------------------------------------------------ mouse
+// Mouse look reads the cursor offset from the window centre each frame and then
+// re-centres it. (An earlier version used raw input, but other input mods
+// re-register the process-wide raw mouse device, and clipping the cursor to a
+// 1px rect stopped it from moving at all.) The window subclass is only kept for
+// the scroll wheel.
 static LRESULT CALLBACK WndProc_r(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
-	switch (msg)
-	{
-	case WM_INPUT:
-	{
-		RAWINPUT ri;
-		UINT sz = sizeof(ri);
-		if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1 && ri.header.dwType == RIM_TYPEMOUSE)
-		{
-			if (!(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE))
-			{
-				g_mouseDX += ri.data.mouse.lLastX;
-				g_mouseDY += ri.data.mouse.lLastY;
-			}
-			USHORT f = ri.data.mouse.usButtonFlags;
-			if (f & RI_MOUSE_LEFT_BUTTON_DOWN) g_mouseLeft = true;
-			if (f & RI_MOUSE_LEFT_BUTTON_UP) g_mouseLeft = false;
-			if (f & RI_MOUSE_RIGHT_BUTTON_DOWN) g_mouseRight = true;
-			if (f & RI_MOUSE_RIGHT_BUTTON_UP) g_mouseRight = false;
-			if (f & RI_MOUSE_WHEEL) g_wheel += (SHORT)ri.data.mouse.usButtonData;
-		}
-		break;
-	}
-	case WM_KILLFOCUS:
-		g_mouseLeft = g_mouseRight = false;
-		break;
-	}
+	if (msg == WM_MOUSEWHEEL)
+		g_wheel += GET_WHEEL_DELTA_WPARAM(wp);
 	return CallWindowProcA(g_origWndProc, h, msg, wp, lp);
 }
 
@@ -99,8 +79,6 @@ static void EnsureMouseHook()
 		return;
 	g_hookedWnd = h;
 	g_origWndProc = (WNDPROC)SetWindowLongPtrA(h, GWLP_WNDPROC, (LONG_PTR)WndProc_r);
-	RAWINPUTDEVICE rid{ 0x01, 0x02, 0, h }; // generic desktop / mouse
-	RegisterRawInputDevices(&rid, 1, sizeof(rid));
 }
 
 static bool GameFocused()
@@ -114,29 +92,39 @@ static bool GameFocused()
 static void UpdateCapture()
 {
 	bool want = g_hookedWnd && GameFocused() && FirstPersonActive() && GameState != 16;
-	if (want)
+	if (!want)
 	{
-		RECT r;
-		GetClientRect(g_hookedWnd, &r);
-		POINT a{ r.left, r.top }, b{ r.right, r.bottom };
-		ClientToScreen(g_hookedWnd, &a);
-		ClientToScreen(g_hookedWnd, &b);
-		POINT c{ (a.x + b.x) / 2, (a.y + b.y) / 2 };
-		SetCursorPos(c.x, c.y);
-		RECT tiny{ c.x, c.y, c.x + 1, c.y + 1 };
-		ClipCursor(&tiny);
-		if (!g_captured)
+		if (g_captured)
 		{
-			while (ShowCursor(FALSE) >= 0) {}
-			g_captured = true;
+			ClipCursor(nullptr);
+			while (ShowCursor(TRUE) < 0) {}
+			g_captured = false;
+		}
+		return;
+	}
+	RECT r;
+	GetClientRect(g_hookedWnd, &r);
+	POINT a{ r.left, r.top }, b{ r.right, r.bottom };
+	ClientToScreen(g_hookedWnd, &a);
+	ClientToScreen(g_hookedWnd, &b);
+	POINT c{ (a.x + b.x) / 2, (a.y + b.y) / 2 };
+	if (g_captured)
+	{
+		POINT p;
+		if (GetCursorPos(&p))
+		{
+			g_mouseDX += p.x - c.x;
+			g_mouseDY += p.y - c.y;
 		}
 	}
-	else if (g_captured)
+	else
 	{
-		ClipCursor(nullptr);
-		while (ShowCursor(TRUE) < 0) {}
-		g_captured = false;
+		while (ShowCursor(FALSE) >= 0) {}
+		g_captured = true;
 	}
+	RECT clip{ a.x, a.y, b.x, b.y };
+	ClipCursor(&clip);
+	SetCursorPos(c.x, c.y);
 }
 
 static bool Key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
@@ -174,8 +162,8 @@ extern "C"
 			bool padFire = (held & Buttons_R) || pad.r > 128;
 			bool padAlt = (held & Buttons_L) || pad.l > 128;
 			bool padReload = (held & Buttons_X) != 0;
-			in.fire = padFire || (focus && g_mouseLeft);
-			in.alt = padAlt || (focus && g_mouseRight);
+			in.fire = padFire || (focus && Key(VK_LBUTTON));
+			in.alt = padAlt || (focus && Key(VK_RBUTTON));
 			in.reload = padReload || (focus && Key('R'));
 			unsigned pressedPad = held & ~prevPad;
 			if (pressedPad & Buttons_Y) in.cycle = 1;
