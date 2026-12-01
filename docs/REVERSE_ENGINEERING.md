@@ -38,7 +38,16 @@ gets wrong.
     (`CCL_IsHitPlayer(twp)` or `CCL_IsHitBullet(twp)`), the enemy is damaged.
   - Otherwise it returns `CheckItemExplosion(&twp->pos)` (0x4C0550), i.e. the enemy is inside an item-box bomb.
   - So spawning a short-lived task with an id-1 collision sphere that overlaps an enemy kills it through
-    the game's own death path (explosion, score, Gamma time bonus). `world.cpp` `SpawnKillSphere` does exactly this.
+    the game's own death path (explosion, score). `world.cpp` `SpawnKillSphere` does exactly this. Gamma's time
+    bonus is *not* part of that path; see the next point.
+- **Gamma's time bonus comes from a swapped-in destructor**, *confirmed from disassembly*: `GammaTargetThing`
+  (0x4C4A90) calls `usercall 0x4C4850(count@eax, colliwk** list@ecx)` on the CCL entry lists at 0x3B240F8 and
+  0x3B26E48 (counts: words at 0x3B2746C / 0x3B27C88). For each enemy there (needs `mwp`, skips info `damage & 0xC == 0xC`)
+  it stores the old `dest` in `mwp+0x44` and sets `dest = 0x4C47E0`. When the enemy is freed, 0x4C47E0 checks
+  `mwp+0x4F & 0x10` (set by `EnemyCheckDamage` on any player/bullet hit) and the CCL attr bit 0x800000, then calls
+  0x4A0170 (adds the kill to the `E102_TimeAddHud` tally, which calls `AddSeconds`) and the old destructor.
+  The mod replaces Gamma's lock-on, so that tagging never ran and kills gave no time; `world.cpp` now runs the same
+  call from its own task in list 6. *Assumed working; needs in-game check.*
 - **Gamma's bullet CCL_INFO** at `0x91BA7C` (used by `CCL_Init(..., 1, 1)` at 0x47170B), *confirmed bytes*:
   `kind 0, form 0 (sphere), push 0xF0, damage 0x4E, attr 0x400, center (2,-1,0), radius 5`.
   We copy it as our bullet template. Other id-1 infos with different damage bytes:

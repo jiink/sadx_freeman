@@ -453,6 +453,7 @@ extern "C"
 			Weapons_OnRingPickup(Rings - lastRings);
 		lastRings = Rings;
 		Weapons_Frame();
+		World_Frame();
 		Weapons_DrawHud();
 		DebugFrame();
 		g_in.firePressed = g_in.altPressed = g_in.reloadPressed = false;

@@ -245,7 +245,50 @@ void RadiusDamage(const NJS_VECTOR& at, float radiusHL, float damage, bool hurtP
 
 void HurtPlayer(float) {}
 
-void World_Frame() {}
+// ------------------------------------------------------------------ Gamma's time bonus
+// Gamma earns seconds per kill through a destructor the game swaps into each enemy:
+// GammaTargetThing (0x4C4A90) calls 0x4C4850 on the CCL entry lists at 0x3B240F8 /
+// 0x3B26E48 (counts 0x3B2746C / 0x3B27C88). For every enemy there it keeps the old
+// destructor in mwp+0x44 and installs 0x4C47E0, which, when the enemy is freed after
+// EnemyCheckDamage flagged a player/bullet hit (mwp+0x4F & 0x10, so our kill spheres
+// count), adds time through 0x4A0170 (the "+N" tally, E102_TimeAddHud) and then runs
+// the old destructor. That only happens while Gamma's own lock-on is in use, which the
+// mod replaces, so a small task of ours makes the same call every frame. It runs in
+// task list 6 like GammaTargetThing, after enemies have registered their collision.
+static task* g_bonusTask = nullptr;
+
+static void TagEnemiesForTimeBonus(int count, void* list)
+{
+	static const void* const fn = (void*)0x4C4850; // usercall: eax = count, ecx = colliwk* array
+	__asm
+	{
+		push edx // the callee uses edx; keep it from the compiler's view of the block
+		mov eax, [count]
+		mov ecx, [list]
+		call fn
+		pop edx
+	}
+}
+
+static void __cdecl BonusTask_Exec(task*)
+{
+	if (CurrentCharacter != Characters_Gamma || !FirstPersonActive())
+		return;
+	TagEnemiesForTimeBonus(*(uint16_t*)0x3B2746C, (void*)0x3B240F8);
+	TagEnemiesForTimeBonus(*(uint16_t*)0x3B27C88, (void*)0x3B26E48);
+}
+
+static void __cdecl BonusTask_Dest(task*) { g_bonusTask = nullptr; } // freed with the level
+
+void World_Frame()
+{
+	if (!g_bonusTask && GameState == 15 && CurrentCharacter == Characters_Gamma)
+	{
+		g_bonusTask = CreateElementalTask(0, 6, BonusTask_Exec);
+		if (g_bonusTask)
+			g_bonusTask->dest = BonusTask_Dest;
+	}
+}
 
 void World_Reset()
 {
