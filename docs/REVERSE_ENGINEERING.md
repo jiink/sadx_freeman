@@ -47,7 +47,12 @@ gets wrong.
   `mwp+0x4F & 0x10` (set by `EnemyCheckDamage` on any player/bullet hit) and the CCL attr bit 0x800000, then calls
   0x4A0170 (adds the kill to the `E102_TimeAddHud` tally, which calls `AddSeconds`) and the old destructor.
   The mod replaces Gamma's lock-on, so that tagging never ran and kills gave no time; `world.cpp` now runs the same
-  call from its own task in list 6. *Assumed working; needs in-game check.*
+  call from its own task in list 6. *Confirmed in-game.*
+- **The "+N" tally (`E102_TimeAddHud`, 0x49FF10)**, *confirmed from disassembly*: twp+0xC = pending kills (lock-on shots in
+  flight), twp+0xD = kills to count. Each counted kill adds `min(step+1, 5)` seconds (1, 2, 3, 4, 5, 5, ...). The tally closes
+  ~15 frames after a kill when nothing is pending, or after an idle timeout (awp+8 frames, reset per kill, `cmp eax, 300` at
+  0x49FFAB); on closing, still-pending kills are paid as extra steps (up to 6). The mod keeps one phantom pending kill per tally
+  and raises the timeout so kill streaks combo (`world.cpp` `KeepComboOpen`).
 - **Gamma's bullet CCL_INFO** at `0x91BA7C` (used by `CCL_Init(..., 1, 1)` at 0x47170B), *confirmed bytes*:
   `kind 0, form 0 (sphere), push 0xF0, damage 0x4E, attr 0x400, center (2,-1,0), radius 5`.
   We copy it as our bullet template. Other id-1 infos with different damage bytes:

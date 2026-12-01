@@ -270,18 +270,51 @@ static void TagEnemiesForTimeBonus(int count, void* list)
 	}
 }
 
+// Combos. E102_TimeAddHud (0x49FF10) tallies kills: each one is worth a second more than
+// the last, up to 5 (1, 2, 3, 4, 5, 5, ...), and the total is paid out when the tally
+// closes. twp+0xC counts kills still pending (lock-on shots in flight), twp+0xD kills
+// to count. The tally stays open while anything is pending and otherwise closes ~15
+// frames after its last kill, or after an idle timeout (frame counter awp+8, reset on
+// every kill, compared with 300 at 0x49FFAB). Vanilla lock-ons register their targets
+// as pending, so a volley adds up; our kills never are, so each paid 1 second. Keeping
+// one phantom pending kill in every tally makes a kill streak one combo that lasts
+// until you go kComboWindow frames without a kill. When a tally closes, the game also
+// pays pending kills as extra combo steps (0x4A00AB), so the phantom is worth one more
+// step: a lone kill pays 2 s, a 5-kill streak 1+2+3+4+5 + 5 = 20 s.
+static constexpr int kComboWindow = 60 * 8;
+static task* g_comboHud = nullptr;
+
+static void KeepComboOpen()
+{
+	task* hud = *(task**)0x3C56DF8; // E102_TimeAddHud_ptr
+	if (!hud || hud == g_comboHud || !hud->twp)
+		return;
+	int8_t* tw = (int8_t*)hud->twp;
+	if (tw[0] > 3) // modes 4+ are paying out
+		return;
+	tw[0xC]++;
+	g_comboHud = hud;
+}
+
 static void __cdecl BonusTask_Exec(task*)
 {
 	if (CurrentCharacter != Characters_Gamma || !FirstPersonActive())
 		return;
 	TagEnemiesForTimeBonus(*(uint16_t*)0x3B2746C, (void*)0x3B240F8);
 	TagEnemiesForTimeBonus(*(uint16_t*)0x3B27C88, (void*)0x3B26E48);
+	KeepComboOpen();
 }
 
 static void __cdecl BonusTask_Dest(task*) { g_bonusTask = nullptr; } // freed with the level
 
 void World_Frame()
 {
+	static bool patched = false;
+	if (!patched)
+	{
+		patched = true;
+		WriteData((int*)0x49FFAC, kComboWindow); // tally idle timeout (cmp eax, 300 at 0x49FFAB)
+	}
 	if (!g_bonusTask && GameState == 15 && CurrentCharacter == Characters_Gamma)
 	{
 		g_bonusTask = CreateElementalTask(0, 6, BonusTask_Exec);
