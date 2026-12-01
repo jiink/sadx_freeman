@@ -1352,17 +1352,38 @@ static void Deploy(int w)
 	VmDeploy();
 }
 
+// HL1 weapon menu. With "Fast weapon switch" off (HL's hud_fastswitch 0, the default)
+// the wheel and number keys only move the highlight; clicking fire takes the
+// highlighted weapon (and doesn't shoot), and the choice is dropped if the menu
+// closes first. With it on, they switch at once.
+static int g_pendingWeap = -1;
+static bool g_waitFireRelease = false;
+
+static void Choose(int w)
+{
+	if (g_cfg.fastSwitch)
+	{
+		g_pendingWeap = -1;
+		Deploy(w);
+		return;
+	}
+	g_pendingWeap = w;
+	g_hudSwitchUntil = g_t + 3.0f;
+	Audio_Play("common/wpn_moveselect.wav", 0.5f);
+}
+
 static void SelectSlot(int slot)
 {
 	// Pressing a slot cycles through the weapons in it (HL1 bucket behaviour).
-	int start = (kWeap[g_cur].slot == slot) ? kWeap[g_cur].pos + 1 : 0;
+	int base = g_pendingWeap >= 0 ? g_pendingWeap : g_cur;
+	int start = (kWeap[base].slot == slot) ? kWeap[base].pos + 1 : 0;
 	for (int k = 0; k < 5; k++)
 	{
 		int pos = (start + k) % 5;
 		for (int w = 0; w < W_COUNT; w++)
 			if (kWeap[w].slot == slot && kWeap[w].pos == pos && HasAmmoFor(w))
 			{
-				Deploy(w);
+				Choose(w);
 				return;
 			}
 	}
@@ -1370,14 +1391,41 @@ static void SelectSlot(int slot)
 
 static void Cycle(int dir)
 {
+	int from = g_pendingWeap >= 0 ? g_pendingWeap : g_cur;
 	for (int k = 1; k < W_COUNT; k++)
 	{
-		int w = (g_cur + dir * k + W_COUNT * 4) % W_COUNT;
+		int w = (from + dir * k + W_COUNT * 4) % W_COUNT;
 		if (HasAmmoFor(w))
 		{
-			Deploy(w);
+			Choose(w);
 			return;
 		}
+	}
+}
+
+static void PendingSelectFrame()
+{
+	if (g_waitFireRelease)
+	{
+		if (g_in.fire) { g_in.fire = g_in.firePressed = false; }
+		else g_waitFireRelease = false;
+	}
+	if (g_pendingWeap < 0)
+		return;
+	if (g_t >= g_hudSwitchUntil || !HasAmmoFor(g_pendingWeap))
+	{
+		g_pendingWeap = -1; // menu closed without a pick
+		return;
+	}
+	if (g_in.firePressed)
+	{
+		int w = g_pendingWeap;
+		g_pendingWeap = -1;
+		g_in.fire = g_in.firePressed = false;
+		g_waitFireRelease = true;
+		Audio_Play("common/wpn_select.wav", 0.5f);
+		if (w != g_cur) Deploy(w);
+		g_hudSwitchUntil = 0; // HL closes the menu on selection
 	}
 }
 
@@ -1391,6 +1439,7 @@ void Weapons_GetHudInfo(HudInfo& out)
 	};
 	out.count = W_COUNT;
 	out.cur = g_cur;
+	out.sel = g_pendingWeap >= 0 ? g_pendingWeap : g_cur;
 	out.listOpen = g_t < g_hudSwitchUntil;
 	out.zoomed = g_view.zoomFov > 0;
 	for (int w = 0; w < W_COUNT; w++)
@@ -1473,10 +1522,13 @@ void Weapons_Frame()
 		g_hornetRegen = g_t + 0.5f;
 	}
 
+	if (g_in.lastWeapon)
+		g_pendingWeap = -1; // Q switches at once
 	if (g_in.selectSlot)
 		SelectSlot(g_in.selectSlot);
 	if (g_in.cycle)
 		Cycle(g_in.cycle);
+	PendingSelectFrame();
 	if (g_in.lastWeapon && HasAmmoFor(g_last))
 		Deploy(g_last);
 
@@ -1836,7 +1888,7 @@ void Weapons_DrawHud()
 			for (int w = 0; w < W_COUNT; w++)
 				if (kWeap[w].slot == slot && !Removed(w))
 				{
-					uint32_t c = w == g_cur ? 0xFFFFFFFF : (HasAmmoFor(w) ? hud : 0xFF805000);
+					uint32_t c = w == (g_pendingWeap >= 0 ? g_pendingWeap : g_cur) ? 0xFFFFFFFF : (HasAmmoFor(w) ? hud : 0xFF805000);
 					Draw_Text(2 + (slot - 1) * 12, row + kWeap[w].pos, c, "%.11s", kWeap[w].name);
 				}
 		}

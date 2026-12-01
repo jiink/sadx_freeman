@@ -17,6 +17,16 @@ float Frand(float lo, float hi) { return lo + (hi - lo) * (float)rand() / (float
 // ------------------------------------------------------------------ geometry trace
 int g_traceCalls = 0;
 
+// ListGroundForCollision fills a list of collision meshes near a point: count (short) at
+// 0x3B32724, 12-byte entries at 0x3B2F720 starting with the mesh's ColFlags.
+// MSetPositionIgnoreAttribute (0x439620) skips entries whose flags share a bit with its
+// mask. We tag entries the trace should pass through with an unused bit for the call,
+// then put every entry's flags back.
+static constexpr Uint32 kSkipBit = 0x40000000;
+static Sint16& ColListCount() { return *(Sint16*)0x3B32724; }
+static Uint32& ColListFlags(int i) { return *(Uint32*)(0x3B2F720 + i * 12); }
+static bool g_traceVisibleOnly = false; // debug: also pass through invisible collision
+
 TraceResult TraceWorld(const NJS_VECTOR& start, const NJS_VECTOR& end, float radius)
 {
 	g_traceCalls++;
@@ -33,6 +43,25 @@ TraceResult TraceWorld(const NJS_VECTOR& start, const NJS_VECTOR& end, float rad
 	NJS_VECTOR mid = (start + end) * 0.5f;
 	ListGroundForCollision(mid.x, mid.y, mid.z, len * 0.5f + 20.0f);
 
+	// Bullets pass through collision the player passes through too (non-solid: water,
+	// triggers), and in the debug comparison also through invisible collision.
+	static Uint32 saved[1024];
+	int nCol = ColListCount();
+	if (nCol < 0) nCol = 0;
+	if (nCol > 1024) nCol = 1024;
+	for (int i = 0; i < nCol; i++)
+	{
+		Uint32& f = ColListFlags(i);
+		saved[i] = f;
+		bool pass = !(f & ColFlags_Solid) || (g_traceVisibleOnly && !(f & ColFlags_Visible));
+		f = pass ? (f | kSkipBit) : (f & ~kSkipBit);
+	}
+	struct Restore
+	{
+		int n;
+		~Restore() { for (int i = 0; i < n; i++) ColListFlags(i) = saved[i]; }
+	} restore{ nCol };
+
 	const float step = 3.0f;
 	int steps = (int)ceilf(len / step);
 	NJS_VECTOR dir = d * (1.0f / len);
@@ -44,7 +73,7 @@ TraceResult TraceWorld(const NJS_VECTOR& start, const NJS_VECTOR& end, float rad
 		NJS_POINT3 pp = p;
 		NJS_POINT3 vv = want;
 		Angle3 a = { 0, 0, 0 };
-		if (MSetPosition(&pp, &vv, &a, radius))
+		if (MSetPositionIgnoreAttribute(&pp, &vv, &a, kSkipBit, radius))
 		{
 			// Movement was clipped: the removed component approximates the surface normal.
 			NJS_VECTOR removed = want - vv;
@@ -242,6 +271,10 @@ static void SpawnKillSphere(const NJS_VECTOR& at, float radius, task* lockMarker
 	EntryColliList(twp);
 }
 
+// Developer readout (DebugKeys): what the last kill looked like.
+struct KillInfo { bool valid; uintptr_t exec; int id; unsigned dmg, attr; void* mwp; void* marker; };
+static KillInfo g_lastKill;
+
 void DamageTarget(task* tp, const NJS_VECTOR& at, float damage)
 {
 	if (!tp || !tp->twp)
@@ -253,6 +286,13 @@ void DamageTarget(task* tp, const NJS_VECTOR& at, float damage)
 	{
 		g_hp.erase(tp);
 		task* marker = LockMarkerFor(tp);
+		__try
+		{
+			colliwk* cwp = tp->twp->cwp;
+			g_lastKill = { true, (uintptr_t)tp->exec, cwp ? cwp->id : -1, cwp && cwp->info ? ((uint8_t*)cwp->info)[3] : 0u,
+				cwp && cwp->info ? cwp->info->attr : 0u, tp->mwp, marker };
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER) {}
 		SpawnKillSphere(tp->twp->pos, 30.0f, marker);
 		SpawnKillSphere(at, 8.0f, marker);
 	}
@@ -289,6 +329,70 @@ void RadiusDamage(const NJS_VECTOR& at, float radiusHL, float damage, bool hurtP
 }
 
 void HurtPlayer(float) {}
+
+// ------------------------------------------------------------------ developer readout
+// Nearest object with collision along the view ray, whatever its CCL id (so things the
+// weapons ignore, like some boss missiles, show up too).
+struct Probe { task* tp; float dist; };
+static void ProbeFrom(task* t, const NJS_VECTOR& o, const NJS_VECTOR& d, Probe& best, int depth)
+{
+	for (; t; t = t->next)
+	{
+		__try
+		{
+			taskwk* twp = t->twp;
+			colliwk* cwp = twp ? twp->cwp : nullptr;
+			if (t->exec && cwp && cwp->mytask == t && cwp->info && cwp->nbInfo > 0 && cwp->nbInfo <= 64 && cwp->id > 1 && t != playertp[0])
+			{
+				float rad = 0;
+				for (int i = 0; i < cwp->nbInfo; i++) rad = fmaxf(rad, fmaxf(cwp->info[i].a, cwp->info[i].b));
+				rad = fminf(rad, 100.0f) + 2.0f;
+				Target tg{ t, twp->pos, rad };
+				float hit;
+				if (RayTargets(&tg, 1, o, d, best.dist, &hit) == 0)
+					best = { t, hit };
+			}
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER) {}
+		if (t->ctp && depth < 4)
+			ProbeFrom(t->ctp, o, d, best, depth + 1);
+	}
+}
+
+void World_DebugDraw(int row, uint32_t c)
+{
+	NJS_VECTOR o = g_view.eye, d = g_view.fwd;
+	float range = 2000.0f;
+	TraceResult a = TraceWorld(o, o + d * range, 0.2f);
+	g_traceVisibleOnly = true;
+	TraceResult b = TraceWorld(o, o + d * range, 0.2f);
+	g_traceVisibleOnly = false;
+	Draw_Text(1, row++, c, "aim: wall at %.0f  (ignoring invisible collision: %.0f)",
+		a.hit ? Len(a.end - o) : -1.0f, b.hit ? Len(b.end - o) : -1.0f);
+	Probe best{ nullptr, range };
+	for (int i = 0; i < 8; i++)
+		ProbeFrom((task*)ObjectListThing[i], o, d, best, 0);
+	if (best.tp)
+	{
+		__try
+		{
+			task* t = best.tp;
+			colliwk* cwp = t->twp->cwp;
+			uint8_t* ewp = (uint8_t*)t->mwp;
+			auto hp = g_hp.find(t);
+			Draw_Text(1, row++, c, "aim obj: exec %06X id %u n %d dmg %02X attr %08X dist %.0f",
+				(unsigned)(uintptr_t)t->exec, cwp->id, (int)cwp->nbInfo, ((uint8_t*)cwp->info)[3], cwp->info->attr, best.dist);
+			Draw_Text(1, row++, c, "   flag %04X mwp %p lock %p hp %.0f", (unsigned)(uint16_t)t->twp->flag, ewp,
+				ewp ? *(void**)(ewp + 0x40) : nullptr, hp != g_hp.end() ? hp->second : kEnemyHP);
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER) { row += 2; }
+	}
+	else
+		Draw_Text(1, row++, c, "aim obj: none");
+	if (g_lastKill.valid)
+		Draw_Text(1, row++, c, "last kill: exec %06X id %d dmg %02X attr %08X mwp %p marker %p", (unsigned)g_lastKill.exec,
+			g_lastKill.id, g_lastKill.dmg, g_lastKill.attr, g_lastKill.mwp, g_lastKill.marker);
+}
 
 // ------------------------------------------------------------------ Gamma's time bonus
 // Gamma earns seconds per kill through a destructor the game swaps into each enemy:

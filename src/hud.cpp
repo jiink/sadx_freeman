@@ -446,7 +446,7 @@ static void DrawWeaponList(const HudInfo& info)
 	int abW = 10 * scale, abH = 2 * scale;
 	const SprRect& bucket0 = Hud("bucket1");
 	int bw = bucket0.w, bh = bucket0.h;
-	int activeSlot = info.w[info.cur].slot;
+	int activeSlot = info.w[info.sel].slot;
 	auto At = [&](int slot, int pos) -> const HudWeapon* {
 		for (int i = 0; i < info.count; i++)
 			if (info.w[i].slot == slot && info.w[i].pos == pos) return &info.w[i];
@@ -480,7 +480,7 @@ static void DrawWeaponList(const HudInfo& info)
 				const HudWeapon* w = At(i, p);
 				if (!w) continue;
 				const SprRect& on = WeaponSpr(w->sprites, "weapon_s");
-				if (w == &info.w[info.cur])
+				if (w == &info.w[info.sel])
 				{
 					DrawSpr(on, x, y, kYellow);
 					DrawSpr(Hud("selection"), x, y, kYellow);

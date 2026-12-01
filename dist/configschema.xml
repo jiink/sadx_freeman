@@ -12,6 +12,9 @@
       <Property name="KeyboardMovement" type="bool" defaultvalue="True" display="WASD + Space">
         <HelpText>In first person, WASD moves and Space jumps, whatever those keys are bound to in the mod loader's keyboard settings.</HelpText>
       </Property>
+      <Property name="FastWeaponSwitch" type="bool" defaultvalue="False" display="Fast weapon switch">
+        <HelpText>Like Half-Life's hud_fastswitch. Off: the mouse wheel and number keys only highlight a weapon in the menu, and clicking fire takes it. On: they switch weapons straight away.</HelpText>
+      </Property>
     </Group>
     <Group name="Characters" display="Characters">
       <Property name="FirstPersonGamma" type="bool" defaultvalue="True" display="Gamma in first person">
@@ -55,8 +58,8 @@
         <HelpText>Skip the menus and start in the stage below as the character below. Handy for testing.</HelpText>
       </Property>
       <Property name="Character" type="Character" defaultvalue="6" display="Character" />
-      <Property name="DebugKeys" type="bool" defaultvalue="False" display="Debug keys (F5-F8)">
-        <HelpText>Shows a collision readout and lets F5-F8 switch parts of the mod off while playing, to track down bugs.</HelpText>
+      <Property name="DebugKeys" type="bool" defaultvalue="False" display="Debug keys (F5-F10)">
+        <HelpText>Shows a collision readout (including what the crosshair is on) and lets F5-F8 switch parts of the mod off while playing, to track down bugs. F9 saves your position in the current stage and F10 teleports back to it, e.g. to retry a boss quickly.</HelpText>
       </Property>
       <Property name="Level" type="Level" defaultvalue="10" display="Stage" />
       <Property name="Act" type="int" defaultvalue="-1" min="-1" max="5" display="Act">

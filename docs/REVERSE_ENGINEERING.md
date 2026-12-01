@@ -152,6 +152,11 @@ Gamma's acts: Final Egg 2, Emerald Coast 2, Windy Valley 0, Red Mountain 1, Hot 
 
 ## Geometry traces
 
+- **Collision list** (filled by `ListGroundForCollision` 0x43ACD0), *confirmed from disassembly of 0x439620*: count is a
+  short at 0x3B32724, entries are 12 bytes at 0x3B2F720 (`+0` ColFlags, `+4` mesh, `+8` dynamic-collision owner/object).
+  `MSetPositionWIgnoreAttribute` skips entries whose flags share a bit with its mask; `TraceWorld` uses that to let bullets
+  pass through non-solid collision.
+
 - There's no known general ray-cast function. `TraceWorld` (`world.cpp`) moves a small sphere along the segment with
   `MSetPosition` (0x43A030), after calling `ListGroundForCollision` around the segment so that collision far from
   the player is loaded too. The surface normal is estimated from the part of the movement that was clipped off.

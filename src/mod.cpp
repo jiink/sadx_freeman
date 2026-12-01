@@ -59,6 +59,7 @@ static void LoadConfig()
 	g_cfg.stickSens = F("Controls", "StickScale", 1.0f);
 	g_cfg.invertY = B("Controls", "InvertY", false);
 	g_cfg.wasd = B("Controls", "KeyboardMovement", true);
+	g_cfg.fastSwitch = B("Controls", "FastWeaponSwitch", false);
 	g_cfg.fov = F("View", "FOV", 90);
 	g_cfg.eyeHeight = F("View", "EyeHeight", 14.0f);
 	g_cfg.viewmodels = B("View", "Viewmodels", true);
@@ -303,6 +304,42 @@ static void DebugFrame()
 		if (k && !prev[i]) *flags[i] = !*flags[i];
 		prev[i] = k;
 	}
+	// F9 saves where you stand (per level and act, kept in savedpos.ini next to the DLL),
+	// F10 teleports there: e.g. save at a boss, then boot straight into the stage and jump.
+	static bool prevSave = false, prevLoad = false;
+	bool kSave = GameFocused() && Key(VK_F9), kLoad = GameFocused() && Key(VK_F10);
+	static const char* msg = "";
+	if (playertwp[0] && GameState == 15)
+	{
+		char file[MAX_PATH];
+		GetFullPathNameA((g_modPath + "\\savedpos.ini").c_str(), MAX_PATH, file, nullptr); // INI calls want a full path
+		char sec[32];
+		snprintf(sec, sizeof(sec), "L%02dA%d", (int)CurrentLevel, (int)CurrentAct);
+		if (kSave && !prevSave)
+		{
+			char v[96];
+			snprintf(v, sizeof(v), "%f %f %f %f", playertwp[0]->pos.x, playertwp[0]->pos.y, playertwp[0]->pos.z, g_view.yaw);
+			WritePrivateProfileStringA(sec, "pos", v, file);
+			msg = "position saved";
+		}
+		if (kLoad && !prevLoad)
+		{
+			char v[96] = "";
+			GetPrivateProfileStringA(sec, "pos", "", v, sizeof(v), file);
+			float x, y, z, yaw;
+			if (sscanf(v, "%f %f %f %f", &x, &y, &z, &yaw) == 4)
+			{
+				playertwp[0]->pos = { x, y, z };
+				if (playermwp[0]) playermwp[0]->spd = { 0, 0, 0 };
+				g_view.yaw = yaw;
+				msg = "teleported";
+			}
+			else
+				msg = "nothing saved for this level/act";
+		}
+	}
+	prevSave = kSave;
+	prevLoad = kLoad;
 	static int hitFrames = 0, lastRings = 0;
 	unsigned twpFlag = 0, cwpFlag = 0, cwpId = 0xFF;
 	bool sameTask = false;
@@ -326,6 +363,9 @@ static void DebugFrame()
 	Draw_Text(1, 11, c, "twp flag %04X  cwp id %u flag %02X own %d", twpFlag, cwpId, cwpFlag, sameTask ? 1 : 0);
 	Draw_Text(1, 12, c, "hit frames %d  rings %d  traces %d", hitFrames, (int)Rings, g_traceCalls);
 	Draw_Text(1, 13, c, "player list %d  game state %d  fp %d", (int)*(short*)0x3B27468, (int)GameState, FirstPersonActive() ? 1 : 0);
+	Draw_Text(1, 14, c, "F9 save position  F10 teleport  %s", msg);
+	if (FirstPersonActive() && GameState == 15)
+		World_DebugDraw(16, c);
 	g_traceCalls = 0;
 	(void)lastRings;
 }

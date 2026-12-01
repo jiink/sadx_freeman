@@ -26,6 +26,7 @@ struct ModConfig
 	float stickSens = 1.0f;
 	bool invertY = false;
 	bool wasd = true;             // WASD moves, Space jumps (first person)
+	bool fastSwitch = false;      // HL hud_fastswitch: wheel/number keys switch at once instead of highlighting
 	float fov = 90.0f;            // HL1 default horizontal FOV
 	bool sounds = true;
 	float soundVolume = 0.35f;    // 0..1 master volume for HL sounds
@@ -118,6 +119,7 @@ struct HudWeapon
 struct HudInfo
 {
 	int count, cur;
+	int sel;               // highlighted in the weapon menu (wheel choice not yet taken), else cur
 	HudWeapon w[16];
 	bool listOpen;         // weapon selection menu visible
 	bool zoomed;
@@ -155,6 +157,7 @@ void DamageTarget(task* tp, const NJS_VECTOR& at, float damage);
 void RadiusDamage(const NJS_VECTOR& at, float radiusHL, float damage, bool hurtPlayer);
 void World_Frame();
 void World_Reset();
+void World_DebugDraw(int row, uint32_t argb); // DebugKeys readout: what the crosshair is on
 void HurtPlayer(float damage);
 
 // ---------------------------------------------------------------- audio (audio.cpp)

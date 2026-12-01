@@ -21,6 +21,8 @@ The HUD is Half-Life's (sprites from `valve/sprites`): rings show as health, the
 | Move / jump | WASD / Space (arrows still work) | left stick / A |
 | Sonic's action (spin dash, light speed dash) | Ctrl | B |
 
+As in Half-Life, the wheel and number keys highlight a weapon and fire takes it; turn on "Fast weapon switch" to switch at once.
+
 Slots: 1 crowbar · 2 pistol, .357 · 3 MP5 (+M203), shotgun, crossbow (alt = zoom) ·
 4 RPG (rockets follow the laser dot; hold alt and sweep over up to 8 enemies, release to fire a homing volley for one rocket), tau cannon (hold alt = charge), gluon gun ·
 5 hand grenade (hold to cook). (The hivehand, satchel charges, laser tripmines and snarks are left out.)
