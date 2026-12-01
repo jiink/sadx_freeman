@@ -24,13 +24,11 @@ void Draw_Line(const NJS_VECTOR& a, const NJS_VECTOR& b, uint32_t argb)
 	njDrawLine3D(&pc, 1, Attr(argb));
 }
 
+// njDrawTriangle3D shows nothing from the player's display task, so triangles are
+// queued for Fx_Flush (studio.cpp), which draws them through the device directly.
 void Draw_Tri(const NJS_VECTOR& a, const NJS_VECTOR& b, const NJS_VECTOR& c3, uint32_t argb)
 {
-	NJS_POINT3 p[3] = { a, b, c3 };
-	NJS_COLOR c[3];
-	SetColor(c, 3, argb);
-	NJS_POINT3COL pc = { p, c, nullptr, 3 };
-	njDrawTriangle3D(&pc, 1, Attr(argb));
+	Fx_Tri(a, b, c3, argb);
 }
 
 // Box from a center and three half-extent axis vectors.

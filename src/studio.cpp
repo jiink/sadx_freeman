@@ -69,6 +69,7 @@ struct Studio
 	int attachBone = -1;
 	NJS_VECTOR attachOrg{};
 	void* device = nullptr; // device the textures were created on
+	std::vector<NJS_VECTOR> restVerts, restNorms; // world models: skinned once at frame 0 of sequence 0
 };
 
 static std::unordered_map<std::string, Studio> g_models;
@@ -522,6 +523,8 @@ static D3DMATRIX Identity()
 // HL model space is x forward, y left, z up; D3D view space is x right, y up, z forward.
 static NJS_VECTOR ToView(const NJS_VECTOR& p) { return { -p.y, p.z, p.x }; }
 
+static void* GlowTexture(void* d);
+
 bool Viewmodel_Draw(float bobForward, float bobUp, int muzzleFrames, uint32_t muzzleColor)
 {
 	void* d = Direct3D_Device;
@@ -640,9 +643,7 @@ bool Viewmodel_Draw(float bobForward, float bobUp, int muzzleFrames, uint32_t mu
 	if (muzzleFrames > 0 && m.attachBone >= 0)
 	{
 		NJS_VECTOR c = ToView(XformPt(bones[m.attachBone], m.attachOrg) + bob);
-		VCall<HRESULT>(d, dev::SetTexture, (DWORD)0, (void*)nullptr);
-		TS(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
-		TS(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
+		VCall<HRESULT>(d, dev::SetTexture, (DWORD)0, GlowTexture(d)); // solid white middle (see GlowTexture)
 		RS(D3DRS_ALPHATESTENABLE, FALSE);
 		RS(D3DRS_ALPHABLENDENABLE, TRUE);
 		RS(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
@@ -657,10 +658,10 @@ bool Viewmodel_Draw(float bobForward, float bobUp, int muzzleFrames, uint32_t mu
 		{
 			float a0 = rot + i * 2 * kPi / n, a1 = rot + (i + 0.5f) * 2 * kPi / n, a2 = rot + (i + 1) * 2 * kPi / n;
 			float r0 = s * 0.35f, r1 = s;
-			Vtx ctr = { c.x, c.y, c.z, 0xFFFFFFE0, 0, 0 };
-			Vtx in0 = { c.x + cosf(a0) * r0, c.y + sinf(a0) * r0, c.z, muzzleColor, 0, 0 };
-			Vtx tip = { c.x + cosf(a1) * r1, c.y + sinf(a1) * r1, c.z, tipCol, 0, 0 };
-			Vtx in1 = { c.x + cosf(a2) * r0, c.y + sinf(a2) * r0, c.z, muzzleColor, 0, 0 };
+			Vtx ctr = { c.x, c.y, c.z, 0xFFFFFFE0, 0.5f, 0.5f };
+			Vtx in0 = { c.x + cosf(a0) * r0, c.y + sinf(a0) * r0, c.z, muzzleColor, 0.5f, 0.5f };
+			Vtx tip = { c.x + cosf(a1) * r1, c.y + sinf(a1) * r1, c.z, tipCol, 0.5f, 0.5f };
+			Vtx in1 = { c.x + cosf(a2) * r0, c.y + sinf(a2) * r0, c.z, muzzleColor, 0.5f, 0.5f };
 			fan[i * 6 + 0] = ctr; fan[i * 6 + 1] = in0; fan[i * 6 + 2] = tip;
 			fan[i * 6 + 3] = ctr; fan[i * 6 + 4] = tip; fan[i * 6 + 5] = in1;
 		}
@@ -669,4 +670,278 @@ bool Viewmodel_Draw(float bobForward, float bobUp, int muzzleFrames, uint32_t mu
 
 	st.Restore(d);
 	return true;
+}
+
+// ------------------------------------------------------------------ world-space drawing
+// Ninja's njDrawTriangle3D draws nothing when called from the player's display task,
+// so projectiles, thick beams and glows go straight to the device too, but in world
+// space. The game hands Ninja's current matrix to D3D as VIEW (sonic.exe 0x7912AA) and
+// builds WORLD as current * inverse(view) (0x791A50); from a display function the
+// current matrix is the camera, so Fx_Capture records it (with the game's projection
+// and viewport) and Fx_Flush uses it as VIEW with an identity WORLD.
+// Flushing happens at the end of the scene, not in the player's display task: the game
+// draws more of the world after the player, and that painted over anything that didn't
+// write depth (the blended effects), while the models survived. At scene end the depth
+// buffer still holds the whole world, so walls hide our draws like the game's own objects.
+struct FxModel { Studio* m; NJS_VECTOR pos, fwd, left, up; float scale; };
+static std::vector<FxModel> g_fxModels;
+static std::vector<Vtx> g_fxOpaque, g_fxAlpha, g_fxAdd;
+static bool g_fxHaveCam = false;
+static D3DMATRIX g_fxView, g_fxProj;
+static D3DVIEWPORT8 g_fxVp;
+
+void Fx_Capture()
+{
+	void* d = Direct3D_Device;
+	const float* cam = _nj_current_matrix_ptr_;
+	if (!d || !cam)
+		return;
+	memcpy(&g_fxView, cam, sizeof(g_fxView));
+	VCall<HRESULT>(d, dev::GetTransform, D3DTS_PROJECTION, &g_fxProj);
+	VCall<HRESULT>(d, dev::GetViewport, &g_fxVp);
+	g_fxHaveCam = true;
+}
+static const NJS_VECTOR kWorldLight = Norm(V3(0.3f, 1.0f, 0.2f)); // toward the light
+
+// Everything is drawn textured: shader-based renderers such as sadx-dc-lighting
+// (Lantern Engine) always sample texture 0, so untextured triangles came out blank.
+// One generated texture serves all effects: white, with a round alpha falloff. Solid
+// shapes sample its middle (u = v = 0.5), soft lines sample a cut across it, sprites the whole disc.
+static Tex g_glow;
+static void* g_glowDevice = nullptr;
+
+static void* GlowTexture(void* d)
+{
+	if (g_glow.argb.empty())
+	{
+		const int n = 64;
+		g_glow.w = g_glow.h = g_glow.pw = g_glow.ph = n;
+		g_glow.argb.resize(n * n);
+		for (int y = 0; y < n; y++)
+			for (int x = 0; x < n; x++)
+			{
+				float dx = (x + 0.5f) / n * 2 - 1, dy = (y + 0.5f) / n * 2 - 1;
+				float r = sqrtf(dx * dx + dy * dy);
+				float a = r < 0.2f ? 1.0f : fmaxf(0.0f, 1.0f - (r - 0.2f) / 0.8f);
+				a = a * a * (3 - 2 * a); // smoothstep
+				g_glow.argb[y * n + x] = ((uint32_t)(a * 255.0f) << 24) | 0xFFFFFF;
+			}
+	}
+	if (g_glowDevice != d)
+	{
+		g_glow.d3d = nullptr;
+		g_glowDevice = d;
+	}
+	if (!g_glow.d3d)
+		g_glow.d3d = MakeTexture(d, g_glow);
+	return g_glow.d3d;
+}
+
+static void Push(std::vector<Vtx>& b, const NJS_VECTOR& p, uint32_t c, float u = 0.5f, float v = 0.5f) { b.push_back({ p.x, p.y, p.z, c, u, v }); }
+static std::vector<Vtx>& Bucket(uint32_t argb, bool additive)
+{
+	return additive ? g_fxAdd : (argb >> 24) < 0xFF ? g_fxAlpha : g_fxOpaque;
+}
+
+void Fx_Tri(const NJS_VECTOR& a, const NJS_VECTOR& b, const NJS_VECTOR& c, uint32_t argb, bool additive)
+{
+	auto& B = Bucket(argb, additive);
+	Push(B, a, argb); Push(B, b, argb); Push(B, c, argb);
+}
+
+void Fx_Line(const NJS_VECTOR& a, const NJS_VECTOR& b, float width, uint32_t argb, bool additive, bool soft)
+{
+	// Camera-facing ribbon; the side vector is taken per end so long beams that
+	// start next to the eye stay flat to the view along their whole length.
+	NJS_VECTOR d = b - a;
+	NJS_VECTOR sa = Cross(d, g_view.eye - a), sb = Cross(d, g_view.eye - b);
+	float la = Len(sa), lb = Len(sb);
+	if (la < 1e-6f || lb < 1e-6f)
+		return;
+	sa = sa * (width * 0.5f / la);
+	sb = sb * (width * 0.5f / lb);
+	auto& Q = soft && !additive ? g_fxAlpha : Bucket(argb, additive);
+	// Soft edges: v runs across the glow texture, so the colour fades out toward both sides.
+	float v0 = soft ? 0.0f : 0.5f, v1 = soft ? 1.0f : 0.5f;
+	Push(Q, a - sa, argb, 0.5f, v0); Push(Q, a + sa, argb, 0.5f, v1); Push(Q, b + sb, argb, 0.5f, v1);
+	Push(Q, a - sa, argb, 0.5f, v0); Push(Q, b + sb, argb, 0.5f, v1); Push(Q, b - sb, argb, 0.5f, v0);
+}
+
+void Fx_Sprite(const NJS_VECTOR& at, float radius, uint32_t argb, bool additive)
+{
+	// Soft round glow facing the camera.
+	auto& B = additive ? g_fxAdd : g_fxAlpha;
+	NJS_VECTOR r = g_view.right * radius, u = g_view.up * radius;
+	Push(B, at - r - u, argb, 0, 1); Push(B, at + r - u, argb, 1, 1); Push(B, at + r + u, argb, 1, 0);
+	Push(B, at - r - u, argb, 0, 1); Push(B, at + r + u, argb, 1, 0); Push(B, at - r + u, argb, 0, 0);
+}
+
+static uint32_t ShadeColor(uint32_t argb, float l)
+{
+	l = fminf(fmaxf(l, 0), 1);
+	uint32_t r = (uint32_t)(((argb >> 16) & 0xFF) * l), g = (uint32_t)(((argb >> 8) & 0xFF) * l), b = (uint32_t)((argb & 0xFF) * l);
+	return (argb & 0xFF000000) | (r << 16) | (g << 8) | b;
+}
+
+void Fx_Sphere(const NJS_VECTOR& at, float radius, uint32_t argb)
+{
+	const int slices = 10, stacks = 6;
+	auto& B = Bucket(argb, false);
+	auto P = [&](int i, int j, NJS_VECTOR& n) {
+		float th = j * kPi / stacks, ph = i * 2 * kPi / slices;
+		n = V3(sinf(th) * cosf(ph), cosf(th), sinf(th) * sinf(ph));
+		return at + n * radius;
+	};
+	for (int j = 0; j < stacks; j++)
+		for (int i = 0; i < slices; i++)
+		{
+			NJS_VECTOR n[4], p[4];
+			p[0] = P(i, j, n[0]); p[1] = P(i + 1, j, n[1]); p[2] = P(i + 1, j + 1, n[2]); p[3] = P(i, j + 1, n[3]);
+			uint32_t c[4];
+			for (int k = 0; k < 4; k++) c[k] = ShadeColor(argb, 0.55f + 0.45f * Dot(n[k], kWorldLight));
+			Push(B, p[0], c[0]); Push(B, p[1], c[1]); Push(B, p[2], c[2]);
+			Push(B, p[0], c[0]); Push(B, p[2], c[2]); Push(B, p[3], c[3]);
+		}
+}
+
+bool Fx_Model(const char* mdl, const NJS_VECTOR& pos, const NJS_VECTOR& fwd, const NJS_VECTOR& up, float scale)
+{
+	Studio* m = Load(mdl);
+	if (!m)
+		return false;
+	if (m->restVerts.empty())
+	{
+		// Projectiles don't animate: skin once at the first frame of the first sequence.
+		std::vector<Mat34> bones;
+		if (!m->seqs.empty())
+			SetupBones(*m, m->seqs[0], 0, bones);
+		else
+		{
+			Mat34 id{};
+			id.m[0][0] = id.m[1][1] = id.m[2][2] = 1;
+			bones.assign(m->bones.size(), id);
+		}
+		m->restVerts.resize(m->verts.size());
+		m->restNorms.resize(m->norms.size());
+		for (size_t i = 0; i < m->verts.size(); i++) m->restVerts[i] = XformPt(bones[m->vbone[i]], m->verts[i]);
+		for (size_t i = 0; i < m->norms.size(); i++) m->restNorms[i] = Norm(XformDir(bones[m->nbone[i]], m->norms[i]));
+	}
+	// HL model space is x forward, y left, z up.
+	g_fxModels.push_back({ m, pos, fwd, Cross(up, fwd), up, scale });
+	return true;
+}
+
+static void DrawBuf(void* d, const std::vector<Vtx>& b)
+{
+	const size_t kChunk = 3 * 10000;
+	for (size_t i = 0; i + 3 <= b.size(); i += kChunk)
+	{
+		size_t n = b.size() - i < kChunk ? b.size() - i : kChunk;
+		VCall<HRESULT>(d, dev::DrawPrimitiveUP, D3DPT_TRIANGLELIST, (UINT)(n / 3), (const void*)(b.data() + i), (UINT)sizeof(Vtx));
+	}
+}
+
+void Fx_Flush()
+{
+	void* d = Direct3D_Device;
+	bool any = !g_fxModels.empty() || !g_fxOpaque.empty() || !g_fxAlpha.empty() || !g_fxAdd.empty();
+	if (d && g_fxHaveCam && any)
+	{
+		SavedState st;
+		st.Save(d);
+		D3DMATRIX id = Identity();
+		VCall<HRESULT>(d, dev::SetTransform, D3DTS_WORLD, &id);
+		VCall<HRESULT>(d, dev::SetTransform, D3DTS_VIEW, &g_fxView);
+		VCall<HRESULT>(d, dev::SetTransform, D3DTS_PROJECTION, &g_fxProj);
+		VCall<HRESULT>(d, dev::SetViewport, &g_fxVp);
+
+		auto RS = [&](D3DRENDERSTATETYPE s, DWORD v) { VCall<HRESULT>(d, dev::SetRenderState, s, v); };
+		auto TS = [&](DWORD stage, D3DTEXTURESTAGESTATETYPE s, DWORD v) { VCall<HRESULT>(d, dev::SetTextureStageState, stage, s, v); };
+		RS(D3DRS_ZENABLE, TRUE);
+		RS(D3DRS_ZWRITEENABLE, TRUE);
+		RS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+		RS(D3DRS_CULLMODE, D3DCULL_NONE);
+		RS(D3DRS_LIGHTING, FALSE);
+		RS(D3DRS_ALPHABLENDENABLE, FALSE);
+		RS(D3DRS_ALPHATESTENABLE, TRUE);
+		RS(D3DRS_ALPHAREF, 0x80);
+		RS(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+		RS(D3DRS_FOGENABLE, FALSE);
+		RS(D3DRS_SPECULARENABLE, FALSE);
+		RS(D3DRS_FILLMODE, D3DFILL_SOLID);
+		TS(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+		TS(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+		TS(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+		TS(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		TS(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+		TS(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+		TS(0, D3DTSS_ADDRESSU, D3DTADDRESS_WRAP);
+		TS(0, D3DTSS_ADDRESSV, D3DTADDRESS_WRAP);
+		TS(0, D3DTSS_MAGFILTER, D3DTEXF_LINEAR);
+		TS(0, D3DTSS_MINFILTER, D3DTEXF_LINEAR);
+		TS(0, D3DTSS_MIPFILTER, D3DTEXF_NONE);
+		TS(0, D3DTSS_TEXCOORDINDEX, 0);
+		TS(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+		TS(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		TS(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		VCall<HRESULT>(d, dev::SetVertexShader, kFVF);
+
+		// Textured studio models (opaque).
+		static std::vector<Vtx> buf;
+		for (const FxModel& fm : g_fxModels)
+		{
+			Studio& m = *fm.m;
+			if (m.device != d)
+			{
+				for (auto& t : m.texs) t.d3d = nullptr;
+				m.device = d;
+			}
+			for (auto& mesh : m.meshes)
+			{
+				Tex& t = m.texs[mesh.tex];
+				if (!t.d3d) t.d3d = MakeTexture(d, t);
+				VCall<HRESULT>(d, dev::SetTexture, (DWORD)0, t.d3d);
+				bool full = (t.flags & TEX_FULLBRIGHT) != 0;
+				bool chrome = (t.flags & TEX_CHROME) != 0;
+				buf.resize(mesh.tris.size());
+				for (size_t i = 0; i < mesh.tris.size(); i++)
+				{
+					const Corner& c = mesh.tris[i];
+					const NJS_VECTOR& v = m.restVerts[c.v];
+					const NJS_VECTOR& nm = m.restNorms[c.n];
+					NJS_VECTOR p = fm.pos + (fm.fwd * v.x + fm.left * v.y + fm.up * v.z) * fm.scale;
+					NJS_VECTOR n = fm.fwd * nm.x + fm.left * nm.y + fm.up * nm.z;
+					Vtx& o = buf[i];
+					o.x = p.x; o.y = p.y; o.z = p.z;
+					o.c = Shade(full ? 1.0f : 0.5f + 0.5f * Dot(n, kWorldLight));
+					if (chrome) { o.u = n.x * 0.5f + 0.5f; o.v = -n.y * 0.5f + 0.5f; }
+					else { o.u = c.s; o.v = c.t; }
+				}
+				DrawBuf(d, buf);
+			}
+		}
+
+		// Effects: vertex colour times the glow texture.
+		VCall<HRESULT>(d, dev::SetTexture, (DWORD)0, GlowTexture(d));
+		TS(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+		TS(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+		TS(0, D3DTSS_ADDRESSU, D3DTADDRESS_CLAMP);
+		TS(0, D3DTSS_ADDRESSV, D3DTADDRESS_CLAMP);
+		RS(D3DRS_ALPHATESTENABLE, FALSE);
+		DrawBuf(d, g_fxOpaque);
+		RS(D3DRS_ZWRITEENABLE, FALSE);
+		RS(D3DRS_ALPHABLENDENABLE, TRUE);
+		RS(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+		RS(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+		DrawBuf(d, g_fxAlpha);
+		RS(D3DRS_DESTBLEND, D3DBLEND_ONE);
+		DrawBuf(d, g_fxAdd);
+
+		st.Restore(d);
+	}
+	g_fxHaveCam = false;
+	g_fxModels.clear();
+	g_fxOpaque.clear();
+	g_fxAlpha.clear();
+	g_fxAdd.clear();
 }

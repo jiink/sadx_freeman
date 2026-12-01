@@ -160,3 +160,12 @@ void Audio_Stop(int handle)
 		}
 	}
 }
+
+void Audio_SetVolume(int handle, float vol)
+{
+	if (!handle)
+		return;
+	for (auto& v : g_voices)
+		if (v.v && v.handle == handle)
+			v.v->SetVolume(vol * g_cfg.soundVolume);
+}

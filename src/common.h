@@ -162,6 +162,7 @@ void Audio_Init();
 void Audio_Play(const char* hlSoundPath, float volume = 1.0f, float pitch = 1.0f); // e.g. "weapons/pl_gun3.wav"
 int  Audio_PlayLoop(const char* hlSoundPath, float volume = 1.0f);                 // returns handle
 void Audio_Stop(int handle);
+void Audio_SetVolume(int handle, float volume);                                    // e.g. fade a loop with distance
 
 // ---------------------------------------------------------------- HL viewmodels (studio.cpp)
 // Loads <hlPath>/valve/models/<mdl>.mdl on first use. Returns false if the model is unavailable.
@@ -174,6 +175,19 @@ bool Viewmodel_Busy();                   // a non-idle sequence is still running
 void Viewmodel_Frame(float dt);
 // Draws in view space (call from a display function). Bob is in HL units.
 bool Viewmodel_Draw(float bobForward, float bobUp, int muzzleFrames, uint32_t muzzleColor);
+
+// ---------------------------------------------------------------- world-space draws (studio.cpp)
+// Queued from a display function and drawn together by Fx_Flush, straight through D3D
+// with the game's camera and depth buffer. Widths and radii are in SA units.
+void Fx_Tri(const NJS_VECTOR& a, const NJS_VECTOR& b, const NJS_VECTOR& c, uint32_t argb, bool additive = false);
+// Thick camera-facing line; soft = colour fades out toward both edges (glow).
+void Fx_Line(const NJS_VECTOR& a, const NJS_VECTOR& b, float width, uint32_t argb, bool additive = false, bool soft = false);
+void Fx_Sprite(const NJS_VECTOR& at, float radius, uint32_t argb, bool additive = true); // soft round glow
+void Fx_Sphere(const NJS_VECTOR& at, float radius, uint32_t argb);
+// HL world model (<hlPath>/valve/models/<mdl>.mdl), x along fwd, z along up. False if unavailable.
+bool Fx_Model(const char* mdl, const NJS_VECTOR& pos, const NJS_VECTOR& fwd, const NJS_VECTOR& up, float scale);
+void Fx_Capture(); // record the camera: call from the display function that queued the draws
+void Fx_Flush();   // draw everything queued (at scene end, so later world draws can't cover it)
 
 // ---------------------------------------------------------------- draw helpers (draw.cpp)
 void Draw_Line(const NJS_VECTOR& a, const NJS_VECTOR& b, uint32_t argb);

@@ -66,6 +66,9 @@ static const VmDef kVm[W_COUNT] = {
 	{ "v_tripmine",     "draw",   "idle1 idle2 fidget",         nullptr, nullptr },
 	{ "v_squeak",       "up",     "idle1 fidgetfit fidgetnip",  nullptr, nullptr },
 };
+// Weapons the player never gets: their code stays, but they can't be held, selected or refilled.
+static bool Removed(int w) { return w == W_HORNET || w == W_SATCHEL || w == W_TRIPMINE || w == W_SNARK; }
+
 static const VmDef kVmRadio = { "v_satchel_radio", "draw", "idle1 fidget1", nullptr, nullptr };
 
 // ------------------------------------------------------------------ state
@@ -107,24 +110,25 @@ static int g_nTargets = 0;
 static void Anim(const char* seq) { Viewmodel_Play(seq); }
 
 // ------------------------------------------------------------------ fx
-struct Particle { NJS_VECTOR pos, vel; float life, maxLife; uint32_t color; float len; bool grav; };
+// width > 0: drawn as a thick streak (SA units) instead of a 1px line; puff: a soft round smoke sprite of radius width.
+struct Particle { NJS_VECTOR pos, vel; float life, maxLife; uint32_t color; float len; bool grav; float width = 0; bool puff = false; };
 static std::vector<Particle> g_parts;
-struct Beam { NJS_VECTOR a, b; float life, maxLife; uint32_t color; int style; };
+struct Beam { NJS_VECTOR a, b; float life, maxLife; uint32_t color; int style; float width; };
 static std::vector<Beam> g_beams;
 
-static void Sparks(const NJS_VECTOR& at, const NJS_VECTOR& n, int count, uint32_t color, float speed = 1.2f)
+static void Sparks(const NJS_VECTOR& at, const NJS_VECTOR& n, int count, uint32_t color, float speed = 1.2f, float width = 0)
 {
 	for (int i = 0; i < count && g_parts.size() < 600; i++)
 	{
 		NJS_VECTOR v = Norm(n + V3(Frand(-0.8f, 0.8f), Frand(-0.8f, 0.8f), Frand(-0.8f, 0.8f))) * Frand(0.3f, 1.0f) * speed;
 		float life = Frand(0.2f, 0.5f);
-		g_parts.push_back({ at, v, life, life, color, 1.2f, true });
+		g_parts.push_back({ at, v, life, life, color, 1.2f, true, width });
 	}
 }
 
-static void AddBeam(const NJS_VECTOR& a, const NJS_VECTOR& b, float life, uint32_t color, int style = 0)
+static void AddBeam(const NJS_VECTOR& a, const NJS_VECTOR& b, float life, uint32_t color, int style = 0, float width = 0)
 {
-	g_beams.push_back({ a, b, life, life, color, style });
+	g_beams.push_back({ a, b, life, life, color, style, width });
 }
 
 static void Explode(const NJS_VECTOR& at, float damage, float radiusHL)
@@ -151,6 +155,9 @@ struct Proj
 	float nextThink;
 	NJS_VECTOR beamEnd;
 	bool dead;
+	NJS_VECTOR heading;   // grenades: horizontal travel direction (kept once they stop)
+	float spin, spinRate; // grenades: tumble angle / speed (radians, rad/s)
+	int sound;            // rockets: looping flight sound handle
 };
 static std::vector<Proj> g_proj;
 
@@ -162,6 +169,9 @@ static Proj& Spawn(ProjType t, const NJS_VECTOR& pos, const NJS_VECTOR& vel)
 	p.vel = vel;
 	p.born = g_t;
 	p.speed = Len(vel);
+	p.heading = Norm(V3(vel.x, 0, vel.z));
+	if (Len(p.heading) < 0.5f) p.heading = Norm(V3(g_view.fwd.x, 0, g_view.fwd.z));
+	p.spinRate = -Frand(100.0f, 500.0f) * kPi / 180.0f; // HL1 grenades: avelocity.x = -100..-500 deg/s
 	g_proj.push_back(p);
 	return g_proj.back();
 }
@@ -260,6 +270,36 @@ static void BounceMove(Proj& p, float radius, float gravScale, float bounce, flo
 	}
 }
 
+static void StopProjectileSound(Proj& p)
+{
+	if (p.sound)
+	{
+		Audio_Stop(p.sound);
+		p.sound = 0;
+	}
+}
+
+// HL1 attenuation 0.5 (the rocket's): fades out linearly by 2000 HL units.
+static float RocketVolume(const NJS_VECTOR& at)
+{
+	return fmaxf(0.0f, 1.0f - Len(at - g_view.eye) / (2000.0f * kHL));
+}
+
+static void Tumble(Proj& p)
+{
+	NJS_VECTOR h = V3(p.vel.x, 0, p.vel.z);
+	if (Len(h) > 2.0f * kHL)
+		p.heading = Norm(h);
+	if (Len(p.vel) > 1e-3f)
+		p.spin = fmodf(p.spin + p.spinRate * dt, 2 * kPi);
+	else
+	{
+		// At rest: settle back to the model's own pose (upright or flipped, whichever is nearer).
+		float target = roundf(p.spin / kPi) * kPi;
+		p.spin += (target - p.spin) * 0.2f;
+	}
+}
+
 static void UpdateProjectiles()
 {
 	for (size_t i = 0; i < g_proj.size(); i++)
@@ -279,12 +319,19 @@ static void UpdateProjectiles()
 		case P_HORNET_FAST:
 		{
 			if (p.type == P_ARGREN)
+			{
 				p.vel.y -= 800.0f * kHL * 0.5f * dt;
+				Tumble(p);
+			}
 			if (p.type == P_ROCKET)
 			{
 				// Ignite after 0.4s, then accelerate; follow the laser dot if guidance is on.
 				if (age > 0.4f)
 				{
+					if (!p.sound) // HL1 IgniteThink: rocket1.wav loops on the rocket while it flies
+						p.sound = Audio_PlayLoop("weapons/rocket1.wav", RocketVolume(p.pos));
+					else
+						Audio_SetVolume(p.sound, RocketVolume(p.pos));
 					p.speed = fminf(p.speed + 1500.0f * kHL * dt * 2.0f, 2000.0f * kHL);
 					NJS_VECTOR dir = Norm(p.vel);
 					if (g_rpgLaser && g_cur == W_RPG && g_laserDotValid)
@@ -294,7 +341,10 @@ static void UpdateProjectiles()
 					}
 					p.vel = dir * p.speed;
 					if (rand() % 2)
-						g_parts.push_back({ p.pos, V3(Frand(-.1f, .1f), Frand(-.1f, .1f), Frand(-.1f, .1f)), 0.6f, 0.6f, 0x80A0A0A0, 0.6f, false });
+					{
+						NJS_VECTOR tail = p.pos - Norm(p.vel) * (14.0f * kHL);
+						g_parts.push_back({ tail, V3(Frand(-.05f, .05f), Frand(0, .06f), Frand(-.05f, .05f)), 0.8f, 0.8f, 0x80A0A0A0, 0, false, 0.5f, true });
+					}
 				}
 			}
 			if (p.type == P_HORNET)
@@ -363,6 +413,7 @@ static void UpdateProjectiles()
 		}
 		case P_HANDGREN:
 			BounceMove(p, 0.8f, 1.0f, 0.3f, 0.8f, "weapons/grenade_hit1.wav");
+			Tumble(p);
 			if (g_t >= p.fuse)
 			{
 				Explode(p.pos + V3(0, 1, 0), 100, 250);
@@ -439,8 +490,12 @@ static void UpdateProjectiles()
 	// Compact (Explode can push new particles, never projectiles, so indices are stable).
 	size_t w = 0;
 	for (size_t i = 0; i < g_proj.size(); i++)
-		if (!g_proj[i].dead)
+	{
+		if (g_proj[i].dead)
+			StopProjectileSound(g_proj[i]);
+		else
 			g_proj[w++] = g_proj[i];
+	}
 	g_proj.resize(w);
 }
 
@@ -465,14 +520,14 @@ static void FireBullets(int count, float spread, float damage, float rangeHL, bo
 		{
 			end = o + dir * td;
 			DamageTarget(g_targets[t].tp, end, damage);
-			Sparks(end, dir * -1.0f, 4, 0xFFFF6040);
+			Sparks(end, dir * -1.0f, 4, 0xFFFF6040, 1.2f, 0.06f);
 		}
 		else
 		{
 			end = tr.end;
 			if (tr.hit)
 			{
-				Sparks(end, tr.normal, 3, 0xFFFFE0A0);
+				Sparks(end, tr.normal, 3, 0xFFFFE0A0, 1.2f, 0.06f);
 				if (rand() % 3 == 0)
 				{
 					static const char* ric[] = { "weapons/ric1.wav", "weapons/ric2.wav", "weapons/ric3.wav", "weapons/ric4.wav", "weapons/ric5.wav" };
@@ -598,7 +653,7 @@ static void Crowbar()
 	if (tr.hit)
 	{
 		Audio_Play(rand() % 2 ? "weapons/cbar_hit1.wav" : "weapons/cbar_hit2.wav");
-		Sparks(tr.end, tr.normal, 5, 0xFFFFE0A0);
+		Sparks(tr.end, tr.normal, 5, 0xFFFFE0A0, 1.2f, 0.06f);
 		g_nextPrimary = g_t + 0.25f;
 	}
 	else
@@ -800,11 +855,11 @@ static void GaussBeam(float damage, bool charged)
 		float td;
 		int t = RayTargets(g_targets, g_nTargets, o, dir, worldD, &td);
 		NJS_VECTOR end = t >= 0 ? o + dir * td : tr.end;
-		AddBeam(bounce == 0 ? start : o, end, charged ? 0.3f : 0.15f, charged ? 0xFFFFFFFF : 0xFFFFB030, 1);
+		AddBeam(bounce == 0 ? start : o, end, charged ? 0.3f : 0.15f, charged ? 0xFFFFFFFF : 0xFFFFB030, 1, charged ? 0.45f : 0.25f);
 		if (t >= 0)
 		{
 			DamageTarget(g_targets[t].tp, end, dmg);
-			Sparks(end, dir * -1.0f, 8, 0xFFFFA020, 2.0f);
+			Sparks(end, dir * -1.0f, 8, 0xFFFFA020, 2.0f, 0.15f);
 			// HL1: beam continues through the victim with what damage it has left.
 			o = end + dir * (g_targets[t].radius * 2.0f + 1.0f);
 			dmg *= 0.6f;
@@ -812,7 +867,7 @@ static void GaussBeam(float damage, bool charged)
 		}
 		if (!tr.hit)
 			break;
-		Sparks(end, tr.normal, 8, 0xFFFFC040, 2.0f);
+		Sparks(end, tr.normal, 8, 0xFFFFC040, 2.0f, 0.15f);
 		float n = -Dot(dir, tr.normal);
 		if (n < 0.5f)
 		{
@@ -958,10 +1013,10 @@ static void Egon()
 			RadiusDamage(end, 30, 5, false);
 	}
 	NJS_VECTOR start = o + g_view.fwd * 5.0f + g_view.right * 1.8f - g_view.up * 1.8f;
-	AddBeam(start, end, dt * 1.5f, 0xE08060FF, 2);
-	AddBeam(start, end, dt * 1.5f, 0xC0FFFFFF, 3);
+	AddBeam(start, end, dt * 1.5f, 0xE08060FF, 2, 0.8f);
+	AddBeam(start, end, dt * 1.5f, 0xC0FFFFFF, 3, 0.3f);
 	if (tr.hit || t >= 0)
-		Sparks(end, g_view.fwd * -1.0f, 2, 0xFFA080FF, 1.5f);
+		Sparks(end, g_view.fwd * -1.0f, 2, 0xFFA080FF, 1.5f, 0.15f);
 	g_kick = 0.15f + Frand(0, 0.1f);
 }
 
@@ -1150,6 +1205,8 @@ static void VmFrame()
 // ------------------------------------------------------------------ switching
 static bool HasAmmoFor(int w)
 {
+	if (Removed(w))
+		return false;
 	const WeapDef& d = kWeap[w];
 	if (d.ammo1 == A_NONE)
 		return true;
@@ -1175,7 +1232,7 @@ static void Holster()
 
 static void Deploy(int w)
 {
-	if (w == g_cur)
+	if (w == g_cur || Removed(w))
 		return;
 	Holster();
 	g_last = g_cur;
@@ -1235,7 +1292,7 @@ void Weapons_GetHudInfo(HudInfo& out)
 		const WeapDef& d = kWeap[w];
 		HudWeapon& h = out.w[w];
 		h.sprites = kSprites[w];
-		h.slot = d.slot - 1;
+		h.slot = Removed(w) ? -1 : d.slot - 1; // -1: never listed
 		h.pos = d.pos;
 		h.clip = d.clip > 0 ? g_clip[w] : -1;
 		h.ammo1 = d.ammo1 != A_NONE ? g_ammo[d.ammo1] : -1;
@@ -1254,6 +1311,8 @@ void Weapons_Init()
 void Weapons_Reset()
 {
 	Holster();
+	for (auto& p : g_proj)
+		StopProjectileSound(p);
 	g_proj.clear();
 	g_parts.clear();
 	g_beams.clear();
@@ -1262,6 +1321,7 @@ void Weapons_Reset()
 		g_ammo[a] = kMaxAmmo[a];
 	g_ammo[A_9MM] = 150;
 	g_ammo[A_URANIUM] = 100;
+	g_ammo[A_HORNET] = g_ammo[A_SATCHEL] = g_ammo[A_TRIPMINE] = g_ammo[A_SNARK] = 0; // removed weapons
 	for (int w = 0; w < W_COUNT; w++)
 		g_clip[w] = kWeap[w].clip > 0 ? kWeap[w].clip : 0;
 	g_cur = W_GLOCK;
@@ -1292,6 +1352,8 @@ void Weapons_Frame()
 	{
 		if (!FirstPersonActive())
 			Holster();
+		for (auto& p : g_proj) // paused: silence in-flight rockets until play resumes
+			Audio_SetVolume(p.sound, 0);
 		return;
 	}
 	g_t += dt;
@@ -1299,7 +1361,7 @@ void Weapons_Frame()
 	PlayerVel();
 
 	// Hornets regenerate.
-	if (g_ammo[A_HORNET] < kMaxAmmo[A_HORNET] && g_t >= g_hornetRegen)
+	if (!Removed(W_HORNET) && g_ammo[A_HORNET] < kMaxAmmo[A_HORNET] && g_t >= g_hornetRegen)
 	{
 		g_ammo[A_HORNET]++;
 		g_hornetRegen = g_t + 0.5f;
@@ -1496,15 +1558,34 @@ void Weapons_Draw()
 		NJS_VECTOR up = Cross(side, d);
 		switch (p.type)
 		{
-		case P_ARGREN: Draw_Box(p.pos, d * 0.4f, side * 0.25f, up * 0.25f, 0xFF404830); break;
-		case P_ROCKET:
-			Draw_Box(p.pos, d * 1.0f, side * 0.3f, up * 0.3f, 0xFF8A8A70);
-			if (g_t - p.born > 0.4f) Draw_Tri(p.pos - d * 1.0f + side * 0.4f, p.pos - d * 1.0f - side * 0.4f, p.pos - d * (2.5f + Frand(0, 1)), 0xE0FFB040);
+		case P_ARGREN:
+		case P_HANDGREN:
+		{
+			// HL1's thrown/launched grenade model, tumbling end over end; a grey ball if it's missing.
+			NJS_VECTOR f = p.heading, u = V3(0, 1, 0);
+			float c = cosf(p.spin), s = sinf(p.spin);
+			NJS_VECTOR tf = f * c + u * s, tu = u * c - f * s;
+			if (!Fx_Model("grenade", p.pos, tf, tu, kHL))
+				Fx_Sphere(p.pos, 0.5f, 0xFF6E716A);
 			break;
+		}
+		case P_ROCKET:
+		{
+			// rpgrocket.mdl has its nose at the origin and the body along -x.
+			if (!Fx_Model("rpgrocket", p.pos, d, up, kHL))
+				Fx_Sphere(p.pos - d * 0.6f, 0.55f, 0xFF8A8A80);
+			if (g_t - p.born > 0.4f)
+			{
+				NJS_VECTOR tail = p.pos - d * (14.5f * kHL);
+				Fx_Line(tail, tail - d * (1.6f + Frand(0, 1.0f)), 0.7f, 0xFFFFA030, true, true);
+				Fx_Sprite(tail, 0.9f + Frand(0, 0.3f), 0xC0FF9020);
+				Fx_Sprite(tail, 0.35f, 0xFFFFF0C0);
+			}
+			break;
+		}
 		case P_BOLT: Draw_Line(p.pos - d * 2.0f, p.pos + d * 0.2f, 0xFFC0A060); break;
 		case P_HORNET:
 		case P_HORNET_FAST: Draw_Box(p.pos, d * 0.35f, side * 0.15f, up * 0.15f, 0xFFE0C020); break;
-		case P_HANDGREN: Draw_Box(p.pos, V3(0.4f, 0, 0), V3(0, 0.5f, 0), V3(0, 0, 0.4f), 0xFF3D4A2E); break;
 		case P_SATCHEL: Draw_Box(p.pos + V3(0, 0.3f, 0), V3(0.7f, 0, 0), V3(0, 0.3f, 0), V3(0, 0, 0.5f), 0xFF6A5A3A); break;
 		case P_SNARK:
 		{
@@ -1529,7 +1610,15 @@ void Weapons_Draw()
 	}
 
 	for (auto& p : g_parts)
-		Draw_Line(p.pos, p.pos - p.vel * p.len, Fade(p.color, p.life / p.maxLife));
+	{
+		float f = p.life / p.maxLife;
+		if (p.puff)
+			Fx_Sprite(p.pos, p.width * (2.0f - f), Fade(p.color, f), false); // smoke grows as it fades
+		else if (p.width > 0)
+			Fx_Line(p.pos, p.pos - p.vel * p.len, p.width, Fade(p.color, f));
+		else
+			Draw_Line(p.pos, p.pos - p.vel * p.len, Fade(p.color, f));
+	}
 
 	for (auto& b : g_beams)
 	{
@@ -1548,20 +1637,21 @@ void Weapons_Draw()
 				float amp = (b.style == 2 ? 1.2f : 0.4f) * sinf(k * kPi);
 				NJS_VECTOR pt = b.a + d * k + s * (sinf(g_t * 30.0f + k * 12.0f) * amp) + u * (cosf(g_t * 23.0f + k * 9.0f) * amp);
 				if (i == segs) pt = b.b;
-				Draw_Line(prev, pt, b.color);
+				Fx_Line(prev, pt, b.width, b.color, true, true);
 				prev = pt;
 			}
+			if (b.style == 2)
+				Fx_Sprite(b.b, 1.6f + Frand(0, 0.4f), Fade(b.color, 0.7f)); // glow where it lands
+		}
+		else if (b.style == 1)
+		{
+			// Tau beam: a wide soft glow around a bright core.
+			Fx_Line(b.a, b.b, b.width * 3.0f, Fade(b.color, f * 0.45f), true, true);
+			Fx_Line(b.a, b.b, b.width, Fade(b.color, f), true, true);
+			Fx_Sprite(b.b, b.width * 4.0f, Fade(b.color, f * 0.8f));
 		}
 		else
-		{
 			Draw_Line(b.a, b.b, Fade(b.color, f));
-			if (b.style == 1)
-			{
-				NJS_VECTOR o = g_view.up * 0.15f;
-				Draw_Line(b.a + o, b.b + o, Fade(b.color, f * 0.6f));
-				Draw_Line(b.a - o, b.b - o, Fade(b.color, f * 0.6f));
-			}
-		}
 	}
 
 	if (g_laserDotValid)
@@ -1572,6 +1662,7 @@ void Weapons_Draw()
 	}
 
 	DrawViewmodel();
+	Fx_Capture(); // drawn at scene end by Fx_Flush (mod.cpp OnRenderSceneEnd)
 }
 
 // Fallback text HUD, used when the HL HUD sprites aren't available.
@@ -1615,7 +1706,7 @@ void Weapons_DrawHud()
 			int row = 2;
 			Draw_Text(2 + (slot - 1) * 12, 1, hud, "[%d]", slot);
 			for (int w = 0; w < W_COUNT; w++)
-				if (kWeap[w].slot == slot)
+				if (kWeap[w].slot == slot && !Removed(w))
 				{
 					uint32_t c = w == g_cur ? 0xFFFFFFFF : (HasAmmoFor(w) ? hud : 0xFF805000);
 					Draw_Text(2 + (slot - 1) * 12, row + kWeap[w].pos, c, "%.11s", kWeap[w].name);

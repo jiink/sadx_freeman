@@ -439,6 +439,7 @@ extern "C"
 	// Mod loader callback just before the frame's EndScene: draw the HUD over everything.
 	__declspec(dllexport) void __cdecl OnRenderSceneEnd()
 	{
+		Fx_Flush(); // world-space effects queued by Weapons_Draw, after the rest of the world
 		Hud_Draw();
 	}
 

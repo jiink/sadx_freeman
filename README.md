@@ -6,7 +6,7 @@ SA Mod Manager; for testing, Developer > "Boot straight into a stage" skips the 
 
 Build from WSL: first `tools/setup.sh` (once), then `./install.sh`. Reverse-engineering notes: `docs/REVERSE_ENGINEERING.md`.
 Sounds and first-person weapon models/animations are read at runtime from your own Half-Life install
-(`valve/sound`, `valve/models/v_*.mdl`); nothing is bundled. If a model is missing, a simple box stand-in is drawn.
+(`valve/sound`, `valve/models/v_*.mdl`, plus `grenade.mdl` and `rpgrocket.mdl` for projectiles in flight); nothing is bundled. If a model is missing, a simple box stand-in is drawn.
 The HUD is Half-Life's (sprites from `valve/sprites`): rings show as health, the stage clock sits in the suit slot (Gamma's time limit drains it).
 
 ## Controls
@@ -22,7 +22,7 @@ The HUD is Half-Life's (sprites from `valve/sprites`): rings show as health, the
 | Sonic's action (spin dash, light speed dash) | Ctrl | B |
 
 Slots: 1 crowbar · 2 pistol, .357 · 3 MP5 (+M203), shotgun, crossbow (alt = zoom) ·
-4 RPG (alt = laser guidance), tau cannon (hold alt = charge), gluon gun, hivehand ·
-5 hand grenade (hold to cook), satchel (fire again = detonate), tripmine, snarks.
+4 RPG (alt = laser guidance), tau cannon (hold alt = charge), gluon gun ·
+5 hand grenade (hold to cook). (The hivehand, satchel charges, laser tripmines and snarks are left out.)
 
 Rings refill ammo for the weapon in your hands.
