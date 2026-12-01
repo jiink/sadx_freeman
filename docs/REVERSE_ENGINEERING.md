@@ -65,6 +65,14 @@ gets wrong.
   `cwp->mytask == owning task` (CCL_Init writes it at +0x9C). Check that, sanity-check `nbInfo`, and wrap the
   reads in SEH (`world.cpp` `EvalTarget`).
 
+- **Lock-on-only targets (E-105 Zeta, Hot Shelter)**, *confirmed from disassembly*: Zeta's part loop (0x5A40B0) only
+  takes a hit when `twp->flag & 4`, `cwp->hit_cwp->id == 1`, the part's enemywk+0x40 (its lock-on marker task) is set,
+  and the hitting task's `twp+0x10` equals that marker (0x4CEFD0 reads it). Gamma's lock-on (GammaTargetThing, state at
+  0x4C4AB9) picks targets from the id-2/id-3 CCL lists (EntryColliList jump table 0x41C4B0: id 2 -> 0x3B240F8,
+  id 3 -> 0x3B26E48) and creates a marker task (exec 0x4CF090, 0x34-byte awp); 0x4CEFE0 releases it.
+  The mod gives each kill a stand-in marker and stamps it into its kill spheres (`world.cpp` `LockMarkerFor`).
+  *Assumed working; needs in-game check.*
+
 ## Camera
 
 - **Angle convention** (from `CamcontSetCameraLOOKAT` 0x435C70), *confirmed from disassembly*:
@@ -159,4 +167,4 @@ Gamma's acts: Final Egg 2, Emerald Coast 2, Windy Valley 0, Red Mountain 1, Hot 
 - What each bit of `CCL_INFO::damage` and `attr` means.
 - Whether ids 2 and 3 are breakable objects or something else (it decides what bullets should be able to hit).
 - Enemy health: SADX enemies die in one hit. Our per-enemy health exists only in the mod (`g_hp` in `world.cpp`).
-- Bosses (E-101 Beta and others) use their own damage checks and haven't been looked at.
+- Bosses (E-101 Beta and others) use their own damage checks; only E-105 Zeta has been looked at (below).

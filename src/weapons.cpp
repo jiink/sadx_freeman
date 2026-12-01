@@ -87,7 +87,13 @@ static float g_hornetRegen = 0;
 // Weapon-specific state
 static int g_sgReloadState = 0;       // 0 idle, 1 starting, 2 inserting
 static float g_sgNextShell = 0;
-static bool g_rpgLaser = true;
+static bool g_rpgLaser = true;      // laser guidance for single rockets (always on)
+// RPG lock-on volley (alt-fire), after Gamma's own lock-on laser: hold alt and sweep the
+// crosshair over enemies to lock them, release to fire one homing rocket at each.
+static constexpr int kMaxLocks = 8;
+static std::vector<task*> g_locks;
+static bool g_painting = false;
+static float g_nextLock = 0;
 static int g_gaussState = 0;          // 0 idle, 1 charging
 static float g_gaussStart = 0, g_gaussNextAmmo = 0;
 static int g_gaussSound = 0;
@@ -158,6 +164,7 @@ struct Proj
 	NJS_VECTOR heading;   // grenades: horizontal travel direction (kept once they stop)
 	float spin, spinRate; // grenades: tumble angle / speed (radians, rad/s)
 	int sound;            // rockets: looping flight sound handle
+	float ignite;         // rockets: seconds after launch the motor lights (0 = HL's 0.4)
 };
 static std::vector<Proj> g_proj;
 
@@ -300,6 +307,8 @@ static void Tumble(Proj& p)
 	}
 }
 
+static bool RocketLit(const Proj& p) { return g_t - p.born > (p.ignite > 0 ? p.ignite : 0.4f); }
+
 static void UpdateProjectiles()
 {
 	for (size_t i = 0; i < g_proj.size(); i++)
@@ -325,8 +334,8 @@ static void UpdateProjectiles()
 			}
 			if (p.type == P_ROCKET)
 			{
-				// Ignite after 0.4s, then accelerate; follow the laser dot if guidance is on.
-				if (age > 0.4f)
+				// Ignite after 0.4s, then accelerate; home on a locked target, or follow the laser dot.
+				if (RocketLit(p))
 				{
 					if (!p.sound) // HL1 IgniteThink: rocket1.wav loops on the rocket while it flies
 						p.sound = Audio_PlayLoop("weapons/rocket1.wav", RocketVolume(p.pos));
@@ -334,7 +343,14 @@ static void UpdateProjectiles()
 						Audio_SetVolume(p.sound, RocketVolume(p.pos));
 					p.speed = fminf(p.speed + 1500.0f * kHL * dt * 2.0f, 2000.0f * kHL);
 					NJS_VECTOR dir = Norm(p.vel);
-					if (g_rpgLaser && g_cur == W_RPG && g_laserDotValid)
+					if (p.target)
+					{
+						if (const Target* t = FindTarget(p.target))
+							dir = Norm(dir * 0.7f + Norm(t->center - p.pos) * 0.3f);
+						else
+							p.target = nullptr; // target gone: fly on straight
+					}
+					else if (g_rpgLaser && g_cur == W_RPG && g_laserDotValid)
 					{
 						NJS_VECTOR want = Norm(g_laserDot - p.pos);
 						dir = Norm(dir * 0.85f + want * 0.15f);
@@ -816,12 +832,100 @@ static void Crossbow()
 	}
 }
 
+// The visible target nearest the crosshair that isn't locked yet: within 3 degrees of
+// the target's silhouette, in range, and not behind a wall.
+static task* PaintTarget()
+{
+	NJS_VECTOR o = AimOrigin();
+	task* best = nullptr;
+	float bestAng = 1e9f;
+	for (int i = 0; i < g_nTargets; i++)
+	{
+		const Target& t = g_targets[i];
+		NJS_VECTOR to = t.center - o;
+		float d = Len(to);
+		if (d < 1.0f || d > 2048.0f * kHL)
+			continue;
+		float ang = acosf(fminf(fmaxf(Dot(to * (1.0f / d), g_view.fwd), -1.0f), 1.0f));
+		float allowed = atanf(t.radius / d) + 3.0f * kPi / 180.0f;
+		if (ang > allowed || ang >= bestAng)
+			continue;
+		bool locked = false;
+		for (task* l : g_locks) if (l == t.tp) locked = true;
+		if (locked)
+			continue;
+		TraceResult tr = TraceWorld(o, t.center, 0.3f);
+		if (tr.hit && Len(tr.end - t.center) > t.radius + 2.0f)
+			continue;
+		best = t.tp;
+		bestAng = ang;
+	}
+	return best;
+}
+
+static void FireVolley()
+{
+	if (!TakeClipRound()) // the whole volley costs one rocket
+	{
+		g_locks.clear();
+		return;
+	}
+	int n = (int)g_locks.size();
+	NJS_VECTOR o = AimOrigin() + g_view.fwd * 4.0f + g_view.right * 1.5f - g_view.up * 1.0f;
+	for (int k = 0; k < n; k++)
+	{
+		// Fan out around the aim before the motors light and the rockets turn to their targets.
+		float a = 2 * kPi * k / n + Frand(-0.3f, 0.3f);
+		float spread = n > 1 ? 0.35f : 0.0f;
+		NJS_VECTOR dir = Norm(g_view.fwd + g_view.right * (cosf(a) * spread) + g_view.up * (sinf(a) * spread + 0.1f));
+		Proj& r = Spawn(P_ROCKET, o, dir * (250.0f * kHL) + PlayerVel());
+		r.speed = 250.0f * kHL;
+		r.target = g_locks[k];
+		r.ignite = 0.15f + 0.03f * k;
+	}
+	g_locks.clear();
+	Audio_Play("weapons/rocketfire1.wav");
+	Anim("fire");
+	AddViewPunch(-5);
+	g_kick = 2.0f;
+	g_nextPrimary = g_t + 1.5f;
+	g_nextSecondary = g_t + 1.0f;
+}
+
 static void RPG()
 {
-	if (g_in.altPressed && g_t >= g_nextSecondary)
+	// Alt held: paint targets. Released: fire the volley.
+	if (g_in.alt && (g_painting || g_t >= g_nextSecondary))
 	{
-		g_rpgLaser = !g_rpgLaser;
-		g_nextSecondary = g_t + 0.2f;
+		if (!g_painting)
+		{
+			if (g_clip[W_RPG] <= 0)
+			{
+				if (g_ammo[A_ROCKET] > 0) StartReload(); else EmptySound();
+				g_nextSecondary = g_t + 0.5f;
+				return;
+			}
+			g_painting = true;
+			g_locks.clear();
+			g_nextLock = g_t;
+		}
+		for (size_t i = 0; i < g_locks.size();) // drop targets that died meanwhile
+			if (!FindTarget(g_locks[i])) g_locks.erase(g_locks.begin() + i); else i++;
+		if (g_t >= g_nextLock && (int)g_locks.size() < kMaxLocks)
+			if (task* t = PaintTarget())
+			{
+				g_locks.push_back(t);
+				Audio_Play("buttons/blip1.wav", 0.6f, 0.9f + 0.08f * g_locks.size());
+				g_nextLock = g_t + 0.08f;
+			}
+		return; // no single shots while painting
+	}
+	if (g_painting)
+	{
+		g_painting = false;
+		if (!g_locks.empty())
+			FireVolley();
+		return;
 	}
 	if (g_in.fire && g_t >= g_nextPrimary)
 	{
@@ -1216,6 +1320,8 @@ static bool HasAmmoFor(int w)
 static void Holster()
 {
 	EgonStop();
+	g_painting = false;
+	g_locks.clear();
 	if (g_gaussSound) { Audio_Stop(g_gaussSound); g_gaussSound = 0; }
 	g_gaussState = 0;
 	g_view.zoomFov = 0;
@@ -1574,7 +1680,7 @@ void Weapons_Draw()
 			// rpgrocket.mdl has its nose at the origin and the body along -x.
 			if (!Fx_Model("rpgrocket", p.pos, d, up, kHL))
 				Fx_Sphere(p.pos - d * 0.6f, 0.55f, 0xFF8A8A80);
-			if (g_t - p.born > 0.4f)
+			if (RocketLit(p))
 			{
 				NJS_VECTOR tail = p.pos - d * (14.5f * kHL);
 				Fx_Line(tail, tail - d * (1.6f + Frand(0, 1.0f)), 0.7f, 0xFFFFA030, true, true);
@@ -1653,6 +1759,28 @@ void Weapons_Draw()
 		else
 			Draw_Line(b.a, b.b, Fade(b.color, f));
 	}
+
+	// Lock-on reticles: red brackets while painting, orange on targets with a rocket on the way.
+	auto Reticle = [&](task* tp, uint32_t col, float scale) {
+		const Target* t = FindTarget(tp);
+		if (!t)
+			return;
+		NJS_VECTOR R = g_view.right, U = g_view.up;
+		float r = (t->radius + 1.0f) * scale, k = r * 0.45f, w = 0.04f * Len(t->center - g_view.eye) / 10.0f + 0.08f;
+		NJS_VECTOR c = t->center;
+		for (int sx = -1; sx <= 1; sx += 2)
+			for (int sy = -1; sy <= 1; sy += 2)
+			{
+				NJS_VECTOR corner = c + R * (r * sx) + U * (r * sy);
+				Fx_Line(corner, corner - R * (k * sx), w, col, true);
+				Fx_Line(corner, corner - U * (k * sy), w, col, true);
+			}
+	};
+	for (size_t i = 0; i < g_locks.size(); i++)
+		Reticle(g_locks[i], 0xFFFF3020, 1.0f + 0.15f * sinf(g_t * 12.0f + i));
+	for (auto& p : g_proj)
+		if (p.type == P_ROCKET && p.target)
+			Reticle(p.target, 0xFFFFA020, 1.0f);
 
 	if (g_laserDotValid)
 	{

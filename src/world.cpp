@@ -183,7 +183,50 @@ static void __cdecl DamageSphere_Exec(task* tp)
 	EntryColliList(twp);
 }
 
-static void SpawnKillSphere(const NJS_VECTOR& at, float radius)
+// Lock-on-only targets. Some objects (E-105 Zeta's parts in Hot Shelter, 0x5A40B0) ignore
+// plain bullets: they only take a hit from an id-1 bullet whose task twp+0x10 (ang.z) is
+// the lock-on marker task stored in their enemywk+0x40, i.e. one of Gamma's homing
+// missiles fired at them. Vanilla markers come from GammaTargetThing (0x4C4B28: task with
+// exec 0x4CF090 and a 0x34-byte awp) and are released by 0x4CEFE0 (which sets the marker's
+// exec to DestroyTask). We give our kills a stand-in marker with the same shape, so every
+// kill counts as a locked-on missile hit. Only for collision ids 2/3 with an enemywk and
+// info damage & 0xC != 0xC: exactly what Gamma's own lock-on accepts (0x4C4850).
+static void __cdecl LockMarker_Exec(task*) {}
+
+static task* LockMarkerFor(task* tp)
+{
+	__try
+	{
+		taskwk* twp = tp->twp;
+		colliwk* cwp = twp ? twp->cwp : nullptr;
+		uint8_t* ewp = (uint8_t*)tp->mwp;
+		if (!cwp || cwp->mytask != tp || !cwp->info || !ewp || (cwp->id != 2 && cwp->id != 3))
+			return nullptr;
+		if ((((uint8_t*)cwp->info)[3] & 0xC) == 0xC)
+			return nullptr;
+		task*& marker = *(task**)(ewp + 0x40);
+		if (marker)
+			return marker; // already locked (by an earlier kill attempt)
+		task* m = CreateElementalTask(LoadObj_Data1, 5, LockMarker_Exec);
+		if (!m || !m->twp)
+			return nullptr;
+		m->awp = (anywk*)CAlloc(1, 0x34);
+		if (!m->awp)
+		{
+			FreeTask(m);
+			return nullptr;
+		}
+		m->twp->pos = twp->pos;
+		marker = m;
+		return m;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return nullptr;
+	}
+}
+
+static void SpawnKillSphere(const NJS_VECTOR& at, float radius, task* lockMarker = nullptr)
 {
 	task* tp = CreateElementalTask(LoadObj_Data1, 2, DamageSphere_Exec);
 	if (!tp || !tp->twp)
@@ -191,6 +234,7 @@ static void SpawnKillSphere(const NJS_VECTOR& at, float radius)
 	taskwk* twp = tp->twp;
 	twp->pos = at;
 	twp->wtimer = 3; // live for a few frames so the collision pass sees it
+	twp->ang.z = (int)(intptr_t)lockMarker; // "fired at this lock-on" (see LockMarkerFor)
 	static CCL_INFO info;
 	info = g_bulletInfo;
 	info.a = radius;
@@ -208,8 +252,9 @@ void DamageTarget(task* tp, const NJS_VECTOR& at, float damage)
 	if (hp <= 0)
 	{
 		g_hp.erase(tp);
-		SpawnKillSphere(tp->twp->pos, 30.0f);
-		SpawnKillSphere(at, 8.0f);
+		task* marker = LockMarkerFor(tp);
+		SpawnKillSphere(tp->twp->pos, 30.0f, marker);
+		SpawnKillSphere(at, 8.0f, marker);
 	}
 	else
 	{
