@@ -66,6 +66,7 @@ static void LoadConfig()
 	g_cfg.viewmodelFov = F("View", "ViewmodelFOV", 90);
 	g_cfg.hlHud = B("View", "HalfLifeHud", true);
 	g_cfg.sounds = B("HalfLife", "Sounds", true);
+	g_cfg.hevVoice = B("HalfLife", "HevVoice", true);
 	g_cfg.soundVolume = fminf(fmaxf(F("HalfLife", "SoundVolume", 35) / 100.0f, 0.0f), 1.0f);
 	g_cfg.hlPath = S("HalfLife", "HalfLifePath", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life");
 }
@@ -384,6 +385,7 @@ extern "C"
 		SetupBoot();
 		Camera_Init();
 		Audio_Init();
+		Audio_HookVoices();
 		Weapons_Init();
 		Hud_Init();
 		PrintDebug("[Freeman] loaded. Level %d act %d, HL path %s\n", g_cfg.level, g_cfg.act, g_cfg.hlPath.c_str());

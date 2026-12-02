@@ -52,6 +52,9 @@
       <Property name="SoundVolume" type="int" defaultvalue="35" min="0" max="100" display="Half-Life sound volume">
         <HelpText>Volume of the Half-Life weapon and item sounds, 0-100.</HelpText>
       </Property>
+      <Property name="HevVoice" type="bool" defaultvalue="True" display="HEV suit voice for Gamma">
+        <HelpText>Replace Gamma's voice clips (pick up, put down, throw, push, pull, mode change, time up, item) with HEV suit lines from valve/sound/fvox.</HelpText>
+      </Property>
     </Group>
     <Group name="Developer" display="Developer">
       <Property name="BootToLevel" type="bool" defaultvalue="False" display="Boot straight into a stage">

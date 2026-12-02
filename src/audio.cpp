@@ -169,3 +169,41 @@ void Audio_SetVolume(int handle, float vol)
 		if (v.v && v.handle == handle)
 			v.v->SetVolume(vol * g_cfg.soundVolume);
 }
+
+// ------------------------------------------------------------------ HEV voice
+// Gamma's action voice clips (bank V_E102_E_BANK06, SE_EV_* ids 0x513-0x51B) are all
+// played through dsPlay_oneshot (0x423D70). When HevVoice is on we play a Half-Life
+// HEV suit line instead; if that file can't be loaded, Gamma's own clip plays.
+static FunctionHook<signed int, int, int, int, int> dsPlayOneshot_t(dsPlay_oneshot);
+
+static const char* HevLineFor(int tone)
+{
+	switch (tone)
+	{
+	case 0x513: return "fvox/acquired.wav";          // B06_00_02 "Pick up"
+	case 0x514: return "fvox/position.wav";          // B06_00_03 "Put down"
+	case 0x515: return "fvox/range.wav";             // B06_00_04 "Throw"
+	case 0x516: return "fvox/north.wav";             // B06_00_05 "Push"
+	case 0x517: return "fvox/south.wav";             // B06_00_06 "Pull"
+	case 0x518: return "fvox/powermove_on.wav";      // B06_00_07 "Mode change"
+	case 0x519: return "fvox/hev_critical_fail.wav"; // B06_00_08 "No time left"
+	case 0x51A: return "fvox/weapon_pickup.wav";     // B06_00_09 "Obtained item"
+	case 0x51B: return "fvox/weapon_pickup.wav";     // B06_00_10 "Stats increase"
+	default: return nullptr;
+	}
+}
+
+static signed int __cdecl dsPlayOneshot_r(int tone, int id, int pri, int volofs)
+{
+	if (g_cfg.hevVoice)
+		if (const char* hev = HevLineFor(tone))
+			if (Start(hev, 1.0f, 1.0f, false))
+				return 1;
+	return dsPlayOneshot_t.Original(tone, id, pri, volofs);
+}
+
+void Audio_HookVoices()
+{
+	if (g_cfg.sounds && g_cfg.hevVoice)
+		dsPlayOneshot_t.Hook(dsPlayOneshot_r);
+}

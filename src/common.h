@@ -30,6 +30,7 @@ struct ModConfig
 	float fov = 90.0f;            // HL1 default horizontal FOV
 	bool sounds = true;
 	float soundVolume = 0.35f;    // 0..1 master volume for HL sounds
+	bool hevVoice = true;         // Gamma's action voice clips become HEV suit lines (fvox)
 	std::string hlPath;           // path to the user's Half-Life install (valve/sound, valve/models)
 	bool viewmodels = true;       // draw HL's v_*.mdl first-person models (falls back to boxes if missing)
 	float viewmodelFov = 90.0f;   // HL-style FOV for the viewmodel (horizontal at 4:3)
@@ -162,6 +163,7 @@ void HurtPlayer(float damage);
 
 // ---------------------------------------------------------------- audio (audio.cpp)
 void Audio_Init();
+void Audio_HookVoices(); // swap Gamma's voice clips for HEV lines (HalfLife > HevVoice)
 void Audio_Play(const char* hlSoundPath, float volume = 1.0f, float pitch = 1.0f); // e.g. "weapons/pl_gun3.wav"
 int  Audio_PlayLoop(const char* hlSoundPath, float volume = 1.0f);                 // returns handle
 void Audio_Stop(int handle);
