@@ -171,7 +171,7 @@ void Audio_SetVolume(int handle, float vol)
 }
 
 // ------------------------------------------------------------------ HEV voice
-// Gamma's action voice clips (bank V_E102_E_BANK06, SE_EV_* ids 0x513-0x51B) are all
+// Gamma's voice clips (bank V_E102_E_BANK06 ids 0x513-0x51B, and the SE_EV_* voice-file ids 0x58E-0x5A1) are all
 // played through dsPlay_oneshot (0x423D70). When HevVoice is on we play a Half-Life
 // HEV suit line instead; if that file can't be loaded, Gamma's own clip plays.
 static FunctionHook<signed int, int, int, int, int> dsPlayOneshot_t(dsPlay_oneshot);
@@ -189,6 +189,19 @@ static const char* HevLineFor(int tone)
 	case 0x519: return "fvox/hev_critical_fail.wav"; // B06_00_08 "No time left"
 	case 0x51A: return "fvox/weapon_pickup.wav";     // B06_00_09 "Obtained item"
 	case 0x51B: return "fvox/weapon_pickup.wav";     // B06_00_10 "Stats increase"
+	// SE_BANK_ADX tones (> 0x568) are voice files: SoundData/VOICE_US/WMA/<tone + 0x159>.adx
+	case 0x58E: return "fvox/safe_day.wav";          // SE_EV_ADVERTIZE, 1767
+	case 0x58F: return "fvox/evacuate_area.wav";     // SE_EV_CARTGOAL, 1768
+	case 0x590: return "fvox/bell.wav";              // SE_EV_CARTJUMP, 1769
+	case 0x591:                                      // SE_EV_CLEAR, 1770
+	case 0x592:                                      // SE_EV_CLEAR_E101, 1771
+	case 0x593:                                      // SE_EV_CLEAR_EME, 1772
+	case 0x594:                                      // SE_EV_CLEAR_HOT, 1773
+	case 0x595:                                      // SE_EV_CLEAR_MT, 1774
+	case 0x596: return "fvox/evacuate_area.wav";     // SE_EV_CLEAR_WIND, 1775
+	case 0x597: return "fvox/flatline.wav";          // SE_EV_DAMAGE, 1776
+	case 0x599: return "fvox/flatline.wav";          // SE_EV_DEAD, 1778 "Mission fail" (any death, incl. pits: 0x4469B0)
+	case 0x5A1: return "fvox/near_death.wav";        // SE_EV_TIMEUP, 1786
 	default: return nullptr;
 	}
 }
