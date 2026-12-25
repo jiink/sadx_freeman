@@ -22,6 +22,10 @@ This installs like any other SA Mod Manager mod. You need:
 sadxmm:https://github.com/jiink/sadx_freeman/releases/latest/download/FreemanSADX.zip,name:Freeman%20for%20SADX,author:jiink,folder:FreemanSADX
 ```
 
+In SA Mod Manager, go to "Game Config > Graphics > Other Graphics Options > Enhancements" and set Renderer Backend to **Direct3D 9** or else particle effects from weapons won't work.
+
+![alt text](samodmand3d9.png)
+
 If Half-Life isn't in C:\Program Files (x86)\Steam\steamapps\common\Half-Life, select the mod, open "Configure Mod" and set Half-Life folder to the folder that contains valve.
 
 Save and start the game from the mod manager.
@@ -53,6 +57,15 @@ Refer to [AI-GEN-README.md](/AI-GEN-README.md)
 Some weapons are excluded from this mod.
 
 Rings refill ammo for the weapon in your hands.
+
+## Mod compatibility
+
+This works fine with:
+- Dreamcast Characters Pack by ItsEasyActually
+- Dreamcast Conversion by PkR
+- Lantern Engine by x-hax.
+
+Anything else: no clue.
 
 ## AI usage
 
