@@ -17,5 +17,5 @@ for f in src/*.cpp; do
   OBJS+=("$o")
 done
 bin/lld-link /dll /debug /ignore:4099 /machine:x86 /libpath:$X/crt/lib/x86 /libpath:$X/sdk/lib/um/x86 /libpath:$X/sdk/lib/ucrt/x86 \
-  /map:$OUT/HalfLifeGamma.map /out:$OUT/HalfLifeGamma.dll "${OBJS[@]}" user32.lib kernel32.lib winmm.lib ole32.lib xaudio2.lib
-echo "built $OUT/HalfLifeGamma.dll"
+  /map:$OUT/FreemanSADX.map /out:$OUT/FreemanSADX.dll "${OBJS[@]}" user32.lib kernel32.lib winmm.lib ole32.lib xaudio2.lib
+echo "built $OUT/FreemanSADX.dll"

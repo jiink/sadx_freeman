@@ -19,7 +19,7 @@ This installs like any other SA Mod Manager mod. You need:
 **[Install with SA Mod Manager](https://jiink.github.io/sadx_freeman/install.html)** opens a page with the install button. Or copy this link into an address bar:
 
 ```
-sadxmm:https://github.com/jiink/sadx_freeman/releases/latest/download/HalfLifeGamma.zip,name:Freeman%20for%20SADX,author:jiink,folder:HalfLifeGamma
+sadxmm:https://github.com/jiink/sadx_freeman/releases/latest/download/FreemanSADX.zip,name:Freeman%20for%20SADX,author:jiink,folder:FreemanSADX
 ```
 
 If Half-Life isn't in C:\Program Files (x86)\Steam\steamapps\common\Half-Life, select the mod, open "Configure Mod" and set Half-Life folder to the folder that contains valve.
@@ -27,10 +27,10 @@ If Half-Life isn't in C:\Program Files (x86)\Steam\steamapps\common\Half-Life, s
 Save and start the game from the mod manager.
 
 ### Manual install
-1. Download [`HalfLifeGamma.zip`](https://github.com/jiink/sadx_freeman/releases/latest/download/HalfLifeGamma.zip) from the latest
+1. Download [`FreemanSADX.zip`](https://github.com/jiink/sadx_freeman/releases/latest/download/FreemanSADX.zip) from the latest
    [release](https://github.com/jiink/sadx_freeman/releases).
-2. Extract the `HalfLifeGamma` folder into the `mods` folder inside your SADX folder.
-3. Open the SA Mod Manager (or refresh its mod list) and tick **Freeman (HL1 arsenal for Gamma and Sonic)**.
+2. Extract the `FreemanSADX` folder into the `mods` folder inside your SADX folder.
+3. Open the SA Mod Manager (or refresh its mod list) and tick **Freeman for SADX**.
 4. If your Half-Life installation isn't in `C:\Program Files (x86)\Steam\steamapps\common\Half-Life`, select the mod, open "Configure Mod" and set
    **Half-Life folder** to the folder that contains `valve`.
 5. Save and start the game from the mod manager.

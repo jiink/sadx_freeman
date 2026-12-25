@@ -1,5 +1,5 @@
-# Pushing a tag like v0.2.0 builds the mod and attaches HalfLifeGamma.zip to that tag's GitHub release.
-# Keep the zip's name: the 1-click install link downloads releases/latest/download/HalfLifeGamma.zip.
+# Pushing a tag like v0.2.0 builds the mod and attaches FreemanSADX.zip to that tag's GitHub release.
+# Keep the zip's name: the 1-click install link downloads releases/latest/download/FreemanSADX.zip.
 name: Release
 
 on:
@@ -54,4 +54,4 @@ jobs:
           # The release already exists if the tag was made from GitHub's "Draft a new release" page.
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" build/HalfLifeGamma.zip --clobber
+          gh release upload "$GITHUB_REF_NAME" build/FreemanSADX.zip --clobber

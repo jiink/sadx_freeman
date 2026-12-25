@@ -1,5 +1,5 @@
 #pragma once
-// Shared declarations for the "Freeman in Final Egg" SADX mod.
+// Shared declarations for the Freeman for SADX mod.
 // Gamma keeps Sonic Adventure's own movement physics; this mod swaps the
 // camera to first person and replaces his arm cannon with an HL1-style arsenal.
 
@@ -19,7 +19,7 @@ struct ModConfig
 	float eyeHeight = 14.0f;      // camera height above Gamma's origin
 	float eyeHeightSonic = 14.0f; // same for Sonic
 	bool fpGamma = true;          // first person when playing these characters
-	bool fpSonic = true;
+	bool fpSonic = false; // experimental, opt-in
 	int bootCharacter = Characters_Gamma;
 	float mouseSens = 1.0f;       // multiplier on 0.022 deg/count (HL1 m_yaw)
 	float hlSens = 3.0f;          // HL1 "sensitivity" cvar

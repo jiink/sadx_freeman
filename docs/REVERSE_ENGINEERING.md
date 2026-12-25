@@ -20,7 +20,7 @@ gets wrong.
   `tools/readdata.py <hex va> <bytes>` prints a hex dump.
 - Crashes in our DLL: the mod loader writes `CrashDump/<date>/*.dmp` + `*_extra_info_*.txt` in the game folder.
   Get the module base from the dump's module list, compute `RVA = crash_addr - base`, then disassemble
-  `build/HalfLifeGamma.dll` at `0x10000000 + RVA` (preferred base). `build.sh` also writes `build/HalfLifeGamma.map`.
+  `build/FreemanSADX.dll` at `0x10000000 + RVA` (preferred base). `build.sh` also writes `build/FreemanSADX.map`.
 - Calling convention: almost everything is `__cdecl`, with arguments pushed right to left. So in
   `push A; push B; push C; push D; call f` the last value pushed (D) is the **first** argument.
 

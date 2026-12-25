@@ -50,7 +50,7 @@ static void LoadConfig()
 	g_cfg.bootCharacter = (int)F("Developer", "Character", Characters_Gamma);
 	if (g_cfg.bootCharacter != Characters_Sonic) g_cfg.bootCharacter = Characters_Gamma;
 	g_cfg.fpGamma = B("Characters", "FirstPersonGamma", true);
-	g_cfg.fpSonic = B("Characters", "FirstPersonSonic", true);
+	g_cfg.fpSonic = B("Characters", "FirstPersonSonic", false);
 	g_cfg.eyeHeightSonic = F("Characters", "SonicEyeHeight", 14.0f);
 	g_cfg.level = (int)F("Developer", "Level", LevelIDs_FinalEgg);
 	g_cfg.act = (int)F("Developer", "Act", -1);

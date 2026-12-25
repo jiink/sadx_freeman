@@ -20,8 +20,8 @@
       <Property name="FirstPersonGamma" type="bool" defaultvalue="True" display="Gamma in first person">
         <HelpText>Play E-102 Gamma in first person with the Half-Life arsenal.</HelpText>
       </Property>
-      <Property name="FirstPersonSonic" type="bool" defaultvalue="True" display="Sonic in first person">
-        <HelpText>Play Sonic in first person with the Half-Life arsenal. His action button (spin dash, light speed dash) is Ctrl on the keyboard and B on a controller.</HelpText>
+      <Property name="FirstPersonSonic" type="bool" defaultvalue="False" display="Sonic in first person (experimental)">
+        <HelpText>Experimental and not really supported. Play Sonic in first person with the Half-Life arsenal. His action button (spin dash, light speed dash) is Ctrl on the keyboard and B on a controller.</HelpText>
       </Property>
       <Property name="SonicEyeHeight" type="float" defaultvalue="14" min="0" max="30" display="Sonic eye height">
         <HelpText>Camera height above Sonic's feet, in SADX units.</HelpText>
