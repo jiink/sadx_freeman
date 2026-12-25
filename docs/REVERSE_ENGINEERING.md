@@ -90,6 +90,10 @@ gets wrong.
   at 0x438140 / 0x4381E8 with `eax = camera twp`. If `Camera_Mode` (0x3B2C6C4) != 0 it plays a
   scripted camera action instead.
   So writing `camera_twp` after exec is not enough: call 0x435600 yourself afterwards (see `camera.cpp`).
+- `IsEventCamera` (0x436520) is true when the camera type byte 0x3B2CAE0 is 2; the current mode
+  (`CAMMD_*`) is the byte at 0x3B2CADE. Bosses use event cameras during play: E-103 calls
+  `CameraSetEventCamera` (0x437BF0) with 0x34 then 0x38 (*confirmed in-game*). The mod stays in
+  first person for those two modes.
 - `CameraDisplay` (0x4370F0) is a 5-byte `jmp 0x436CD0`. 0x436CD0 is the underwater-filter /
   nearby-geometry check, **not** the view setup.
 - If you overwrite `camera_twp->pos/ang` every frame, the stock camera starts its next update from your

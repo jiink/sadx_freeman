@@ -85,13 +85,26 @@ void AddViewPunch(float degrees)
 	g_view.punchPitch += degrees * (kPi / 180.0f);
 }
 
+// Event cameras are cutscenes, except the ones a boss puts up while the fight is
+// still being played: those would take away view, HUD, weapons and input mid-fight.
+// E-103 sets 0x34 (CAMMD_CHAOS_STINIT) and then 0x38 (CAMMD_E103).
+static bool CutsceneCamera()
+{
+	if (Camera_Mode != 0) // scripted camera action
+		return true;
+	if (!IsEventCamera())
+		return false;
+	const uint8_t mode = *(const uint8_t*)0x3B2CADE; // current camera mode (CAMMD_*)
+	return mode != 0x34 && mode != 0x38;
+}
+
 bool FirstPersonActive()
 {
 	if (!playertwp[0] || !playertp[0] || !camera_twp)
 		return false;
 	if (!FirstPersonCharacter(CurrentCharacter))
 		return false;
-	if (IsEventCamera() || Camera_Mode != 0) // event camera or scripted camera action
+	if (CutsceneCamera())
 		return false;
 	// 15 = normal gameplay, 16 = paused (keep the view while paused), 4 = level start.
 	return GameState == 15 || GameState == 16 || GameState == 4;

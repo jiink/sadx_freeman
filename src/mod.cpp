@@ -292,11 +292,34 @@ static void ApplyActionKey(PDS_PERIPHERAL& pad, bool focus)
 	prev = ctrl;
 }
 
+// Developer > DebugKeys: append a line to camera.log (next to the DLL) whenever something
+// that decides first person changes. FirstPersonActive() false turns off view, HUD, weapons
+// and input together, so this shows which condition a boss or set piece trips.
+static void LogCameraState()
+{
+	const int fp = FirstPersonActive() ? 1 : 0;
+	const int type = *(const uint8_t*)0x3B2CAE0;  // active camera: 2 = event camera (IsEventCamera)
+	const int mode = *(const int8_t*)0x3B2CADE;   // camera mode (CAMMD_*, E-103 is 0x38)
+	char now[128];
+	snprintf(now, sizeof(now), "L%02dA%d char %d state %d fp %d camtype %d cammode 0x%02X Camera_Mode %d",
+		(int)CurrentLevel, (int)CurrentAct, (int)CurrentCharacter, (int)GameState, fp, type, mode & 0xFF, (int)Camera_Mode);
+	static std::string last;
+	if (last == now)
+		return;
+	last = now;
+	if (FILE* f = fopen((g_modPath + "\\camera.log").c_str(), "a"))
+	{
+		fprintf(f, "%s\n", now);
+		fclose(f);
+	}
+}
+
 // Developer > DebugKeys: runtime switches plus a readout of Gamma's collision state.
 static void DebugFrame()
 {
 	if (!g_cfg.debugKeys)
 		return;
+	LogCameraState();
 	static bool prev[4] = {};
 	bool* flags[4] = { &g_dbg.drawGamma, &g_dbg.stockCamera, &g_dbg.noWeapons, &g_dbg.sadxHud };
 	for (int i = 0; i < 4; i++)
