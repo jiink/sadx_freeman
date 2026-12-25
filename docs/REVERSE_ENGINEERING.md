@@ -105,6 +105,11 @@ gets wrong.
   (`CAMMD_*`) is the byte at 0x3B2CADE. Bosses use event cameras during play: E-103 calls
   `CameraSetEventCamera` (0x437BF0) with 0x34 then 0x38 (*confirmed in-game*). The mod stays in
   first person for those two modes.
+- The current camera function is the pointer at 0x3B2CAE4. Cameras set by function (`CameraSetEventCameraFunc`, 0x437D20)
+  have mode 0xFF, so the pointer is what tells them apart. `PathCamera1` (0x4653E0) is one used during play: 0x4BBD7C
+  starts it when the player enters the box around a camera path and ends it when they leave (*seen in camera.log* near the
+  start of Red Mountain, with controls on). The mod stays in first person for it too.
+- Player control: byte 0x909FB0 (0 after `PadReadOff`), per player 0x909FB4.
 - `CameraDisplay` (0x4370F0) is a 5-byte `jmp 0x436CD0`. 0x436CD0 is the underwater-filter /
   nearby-geometry check, **not** the view setup.
 - If you overwrite `camera_twp->pos/ang` every frame, the stock camera starts its next update from your

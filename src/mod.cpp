@@ -300,9 +300,12 @@ static void LogCameraState()
 	const int fp = FirstPersonActive() ? 1 : 0;
 	const int type = *(const uint8_t*)0x3B2CAE0;  // active camera: 2 = event camera (IsEventCamera)
 	const int mode = *(const int8_t*)0x3B2CADE;   // camera mode (CAMMD_*, E-103 is 0x38)
-	char now[128];
-	snprintf(now, sizeof(now), "L%02dA%d char %d state %d fp %d camtype %d cammode 0x%02X Camera_Mode %d",
-		(int)CurrentLevel, (int)CurrentAct, (int)CurrentCharacter, (int)GameState, fp, type, mode & 0xFF, (int)Camera_Mode);
+	const unsigned func = *(const unsigned*)0x3B2CAE4; // camera function: tells apart the 0xFF (custom) modes
+	const int control = *(const uint8_t*)0x909FB0;     // 0 = the game has taken the controls away (PadReadOff)
+	const int controlP = *(const uint8_t*)0x909FB4;    // same, for player 1 only (PadReadOffP)
+	char now[192];
+	snprintf(now, sizeof(now), "L%02dA%d char %d state %d fp %d camtype %d cammode 0x%02X func %06X Camera_Mode %d control %d/%d",
+		(int)CurrentLevel, (int)CurrentAct, (int)CurrentCharacter, (int)GameState, fp, type, mode & 0xFF, func, (int)Camera_Mode, control, controlP);
 	static std::string last;
 	if (last == now)
 		return;
@@ -311,7 +314,10 @@ static void LogCameraState()
 	if (FILE* f = fopen((g_modPath + "\\camera.log").c_str(), started ? "a" : "w"))
 	{
 		started = true;
-		fprintf(f, "%s\n", now);
+		if (const taskwk* p = playertwp[0])
+			fprintf(f, "%u %s player mode %d at %.0f %.0f %.0f\n", (unsigned)GetTickCount(), now, (int)p->mode, p->pos.x, p->pos.y, p->pos.z);
+		else
+			fprintf(f, "%u %s\n", (unsigned)GetTickCount(), now);
 		fclose(f);
 	}
 }

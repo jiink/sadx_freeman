@@ -85,9 +85,11 @@ void AddViewPunch(float degrees)
 	g_view.punchPitch += degrees * (kPi / 180.0f);
 }
 
-// Event cameras are cutscenes, except the ones a boss puts up while the fight is
-// still being played: those would take away view, HUD, weapons and input mid-fight.
-// E-103 sets 0x34 (CAMMD_CHAOS_STINIT) and then 0x38 (CAMMD_E103).
+// Event cameras are cutscenes, except the ones used while the stage is still being
+// played: those would take away view, HUD, weapons and input mid-game.
+// - Bosses: E-103 sets 0x34 (CAMMD_CHAOS_STINIT) and then 0x38 (CAMMD_E103).
+// - PathCamera1: scenic camera while the player is inside the box around a camera path
+//   (0x4BBD7C), e.g. near the start of Red Mountain. Set by function, so its mode is 0xFF.
 static bool CutsceneCamera()
 {
 	if (Camera_Mode != 0) // scripted camera action
@@ -95,6 +97,8 @@ static bool CutsceneCamera()
 	if (!IsEventCamera())
 		return false;
 	const uint8_t mode = *(const uint8_t*)0x3B2CADE; // current camera mode (CAMMD_*)
+	if (mode == 0xFF)
+		return *(void* const*)0x3B2CAE4 != (void*)PathCamera1; // current camera function
 	return mode != 0x34 && mode != 0x38;
 }
 
