@@ -17,125 +17,264 @@ float Frand(float lo, float hi) { return lo + (hi - lo) * (float)rand() / (float
 // ------------------------------------------------------------------ geometry trace
 int g_traceCalls = 0;
 
-// ListGroundForCollision fills a list of collision meshes near a point: count (short) at
-// 0x3B32724, 12-byte entries at 0x3B2F720 starting with the mesh's ColFlags.
-// MSetPositionIgnoreAttribute (0x439620) skips entries whose flags share a bit with its
-// mask. We tag entries the trace should pass through with an unused bit for the call,
-// then put every entry's flags back.
-static constexpr Uint32 kSkipBit = 0x40000000;
-static Sint16& ColListCount() { return *(Sint16*)0x3B32724; }
-static Uint32& ColListFlags(int i) { return *(Uint32*)(0x3B2F720 + i * 12); }
-static bool g_traceVisibleOnly = false; // debug: also pass through invisible collision
+// Bullets are traced as real rays against the triangles of the stage's collision meshes.
+// The game's own mover (MSetPosition) can't do this: it only searches a triangle cache
+// built around the player (0x3C48550: 256 meshes, 16384 triangles), so anything
+// outside it is missing and shots go straight through.
+// Two sources, as in 0x43AEF0: the landtable's COLs, and "dynamic" collision that objects
+// register (bridges, lifts, doors; count short 0x3B2D510, entries at 0x3B32D30).
+static constexpr Uint32 kPassFlag = 0x400000; // the camera's collision ignores this one and water
+static bool g_traceVisibleOnly = false;       // debug: also pass through invisible landtable COLs
 
-// Debug: when set, a hit also records which collision-list entries blocked the step.
-struct Blocker { Uint32 flags; void* obj; task* owner; uintptr_t exec; int col; };
-static bool g_traceFindBlockers = false;
-static Blocker g_blockers[4];
-static int g_nBlockers = 0, g_blockerListCount = 0;
+struct Tri { NJS_VECTOR a, e1, e2, n; };
+struct CollMesh
+{
+	Uint32 snap[11] = {}; // the object's model, position, angle, scale and child when built
+	NJS_VECTOR lo, hi;
+	std::vector<Tri> tris;
+};
 
-// Index of a landtable COL whose model is obj (SALVL shows COLs by this index), or -1.
-static int LandColIndex(void* obj)
+// Debug: what the last hit trace stopped at.
+struct Blocker { bool valid; Uint32 flags; void* obj; task* owner; uintptr_t exec; int col; };
+static Blocker g_blocker;
+
+static void AddTri(CollMesh& m, const NJS_VECTOR& a, const NJS_VECTOR& b, const NJS_VECTOR& c)
+{
+	Tri t{ a, b - a, c - a, { 0, 0, 0 } };
+	t.n = Norm(Cross(t.e1, t.e2));
+	if (Dot(t.n, t.n) < 0.5f)
+		return; // degenerate
+	for (const NJS_VECTOR* v : { &a, &b, &c })
+	{
+		m.lo = { fminf(m.lo.x, v->x), fminf(m.lo.y, v->y), fminf(m.lo.z, v->z) };
+		m.hi = { fmaxf(m.hi.x, v->x), fmaxf(m.hi.y, v->y), fmaxf(m.hi.z, v->z) };
+	}
+	m.tris.push_back(t);
+}
+
+static void ApplyObject(NJS_OBJECT* o, float* m)
+{
+	// Same order as the game's collision builder (0x451A00).
+	njTranslateV(m, (NJS_VECTOR*)o->pos);
+	if (o->ang[2]) njRotateZ(m, (Uint16)o->ang[2]);
+	if (o->ang[1]) njRotateY(m, (Uint16)o->ang[1]);
+	if (o->ang[0]) njRotateX(m, (Uint16)o->ang[0]);
+	njScaleV(m, (NJS_VECTOR*)o->scl);
+}
+
+static void AddObject(CollMesh& out, NJS_OBJECT* o, const float* parent, int depth)
+{
+	float m[16];
+	memcpy(m, parent, sizeof(m));
+	ApplyObject(o, m);
+	NJS_MODEL_SADX* mdl = (NJS_MODEL_SADX*)o->model;
+	if (mdl && mdl->points && mdl->meshsets)
+	{
+		for (int s = 0; s < mdl->nbMeshset; s++)
+		{
+			const NJS_MESHSET_SADX& ms = mdl->meshsets[s];
+			const Sint16* idx = ms.meshes;
+			int type = ms.type_matId & NJD_MESHSET_MASK;
+			for (int k = 0; idx && k < ms.nbMesh; k++)
+			{
+				// Quads are stored in strip order, so every type is a strip of n points.
+				int n = type == NJD_MESHSET_3 ? 3 : type == NJD_MESHSET_4 ? 4 : (*idx++ & 0x7FFF);
+				NJS_VECTOR v[3];
+				for (int i = 0; i < n; i++)
+				{
+					v[0] = v[1];
+					v[1] = v[2];
+					njCalcPoint(m, &mdl->points[(Uint16)*idx++], &v[2]);
+					if (i >= 2)
+						AddTri(out, v[0], v[1], v[2]);
+				}
+			}
+		}
+	}
+	if (depth < 16)
+		for (NJS_OBJECT* c = o->child; c; c = c->sibling)
+			AddObject(out, c, m, depth + 1);
+}
+
+static const float kIdentity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
+static bool BuildMesh(CollMesh& m, NJS_OBJECT* o)
+{
+	m.tris.clear();
+	m.lo = { 1e9f, 1e9f, 1e9f };
+	m.hi = { -1e9f, -1e9f, -1e9f };
+	__try
+	{
+		memcpy(m.snap, (Uint32*)o + 1, sizeof(m.snap));
+		AddObject(m, o, kIdentity, 0);
+		return true;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		m.tris.clear();
+		return false;
+	}
+}
+
+struct Ray
+{
+	NJS_VECTOR o, d;
+	float radius;
+	float best;        // distance to the nearest stop so far
+	NJS_VECTOR normal; // of the surface there
+};
+
+static bool RayMesh(Ray& r, const CollMesh& m)
+{
+	// Box test against the part of the ray that could still improve the result.
+	float pad = r.radius * 4.0f + 0.1f;
+	float t0 = 0, t1 = r.best + pad;
+	const float *o = &r.o.x, *d = &r.d.x, *lo = &m.lo.x, *hi = &m.hi.x;
+	for (int i = 0; i < 3; i++)
+	{
+		if (fabsf(d[i]) < 1e-7f)
+		{
+			if (o[i] < lo[i] - pad || o[i] > hi[i] + pad) return false;
+			continue;
+		}
+		float a = (lo[i] - pad - o[i]) / d[i], b = (hi[i] + pad - o[i]) / d[i];
+		t0 = fmaxf(t0, fminf(a, b));
+		t1 = fminf(t1, fmaxf(a, b));
+		if (t0 > t1) return false;
+	}
+	bool any = false;
+	for (const Tri& tri : m.tris)
+	{
+		float dn = Dot(r.d, tri.n);
+		if (fabsf(dn) < 1e-5f)
+			continue;
+		NJS_VECTOR ao = r.o - tri.a;
+		float t = -Dot(ao, tri.n) / dn;
+		if (t < 0)
+			continue;
+		// Stop with the centre one radius off the surface (less at very shallow angles).
+		float stop = fmaxf(0.0f, t - fminf(r.radius / fabsf(dn), r.radius * 4.0f));
+		if (stop >= r.best)
+			continue;
+		NJS_VECTOR p = ao + r.d * t; // barycentric test, with a little slack so seams don't leak
+		float e11 = Dot(tri.e1, tri.e1), e12 = Dot(tri.e1, tri.e2), e22 = Dot(tri.e2, tri.e2);
+		float p1 = Dot(p, tri.e1), p2 = Dot(p, tri.e2);
+		float det = e11 * e22 - e12 * e12;
+		if (det <= 0)
+			continue;
+		float u = (e22 * p1 - e12 * p2) / det, v = (e11 * p2 - e12 * p1) / det;
+		if (u < -0.002f || v < -0.002f || u + v > 1.002f)
+			continue;
+		r.best = stop;
+		r.normal = dn < 0 ? tri.n : tri.n * -1.0f;
+		any = true;
+	}
+	return any;
+}
+
+static std::vector<CollMesh> g_landMeshes; // by COL index, built when first needed
+
+static void TraceLand(Ray& r)
+{
+	_OBJ_LANDTABLE* lt = *(_OBJ_LANDTABLE**)0x3B2F718;
+	static _OBJ_LANDENTRY* lastEntries = nullptr;
+	static int lastCount = 0, lastStage = -1;
+	int stage = (int)CurrentLevel << 8 | (int)CurrentAct;
+	int count = lt && lt->pLandEntry ? lt->ssCount : 0;
+	_OBJ_LANDENTRY* entries = count > 0 ? lt->pLandEntry : nullptr;
+	if (entries != lastEntries || count != lastCount || stage != lastStage)
+	{
+		lastEntries = entries;
+		lastCount = count;
+		lastStage = stage;
+		g_landMeshes.clear();
+		g_landMeshes.resize(entries ? count : 0);
+	}
+	for (int i = 0; entries && i < count; i++)
+	{
+		const _OBJ_LANDENTRY& e = entries[i];
+		Uint32 f = (Uint32)e.slAttribute;
+		if (!(f & ColFlags_Solid) || !e.pObject || (g_traceVisibleOnly && !(f & ColFlags_Visible)))
+			continue;
+		CollMesh& m = g_landMeshes[i];
+		if (memcmp(m.snap, (Uint32*)e.pObject + 1, sizeof(m.snap)) != 0) // new, or it moved
+			BuildMesh(m, e.pObject);
+		if (RayMesh(r, m))
+			g_blocker = { true, f, e.pObject, nullptr, 0, i };
+	}
+}
+
+static bool DynamicActive(const _OBJ_LANDCOLL& e, const Ray& r, uintptr_t* exec)
 {
 	__try
 	{
-		uint8_t* lt = *(uint8_t**)0x3B2F718;
-		if (!lt || !obj) return -1;
-		int n = *(Sint16*)lt;
-		uint8_t* cols = *(uint8_t**)(lt + 0xC);
-		for (int i = 0; i < n; i++)
-			if (*(void**)(cols + i * 0x24 + 0x18) == obj) return i;
+		if (!e.pObject || !e.pTask || !e.pTask->twp || !(e.pTask->twp->flag & 0x100))
+			return false; // the owner has its collision switched off
+		*exec = (uintptr_t)e.pTask->exec;
+		NJS_MODEL_SADX* mdl = (NJS_MODEL_SADX*)e.pObject->model;
+		if (e.pObject->child || !mdl)
+			return true;
+		// Cheap reject by the model's sphere, with room for models that bend (rope bridges).
+		float m[16];
+		memcpy(m, kIdentity, sizeof(m));
+		ApplyObject(e.pObject, m);
+		NJS_VECTOR c;
+		njCalcPoint(m, &mdl->center, &c);
+		const float* s = e.pObject->scl;
+		float rad = mdl->r * fmaxf(fabsf(s[0]), fmaxf(fabsf(s[1]), fabsf(s[2]))) * 1.5f + 20.0f;
+		float t = fmaxf(0.0f, fminf(Dot(c - r.o, r.d), r.best));
+		return Len(r.o + r.d * t - c) <= rad;
 	}
-	__except (EXCEPTION_EXECUTE_HANDLER) {}
-	return -1;
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return false;
+	}
+}
+
+static void TraceDynamic(Ray& r)
+{
+	int count = *(Sint16*)0x3B2D510;
+	if (count > 256) count = 256;
+	const _OBJ_LANDCOLL* entries = (const _OBJ_LANDCOLL*)0x3B32D30;
+	static CollMesh m; // rebuilt every time: these move, and some bend their vertices
+	for (int i = 0; i < count; i++)
+	{
+		Uint32 f = (Uint32)entries[i].slAttribute;
+		// Many solid objects (rope bridges, platforms) register without the Solid flag, so
+		// only leave out what is marked as water or pass-through.
+		if (!(f & ColFlags_Solid) && (f & (ColFlags_Water | kPassFlag)))
+			continue;
+		uintptr_t exec = 0;
+		if (!DynamicActive(entries[i], r, &exec) || !BuildMesh(m, entries[i].pObject))
+			continue;
+		if (RayMesh(r, m))
+			g_blocker = { true, f, entries[i].pObject, entries[i].pTask, exec, -1 };
+	}
 }
 
 TraceResult TraceWorld(const NJS_VECTOR& start, const NJS_VECTOR& end, float radius)
 {
 	g_traceCalls++;
-	TraceResult r{ false, end, { 0, 1, 0 }, 1.0f };
+	g_blocker.valid = false;
+	TraceResult res{ false, end, { 0, 1, 0 }, 1.0f };
 	NJS_VECTOR d = end - start;
 	float len = Len(d);
 	if (len < 1e-4f)
 	{
-		r.end = start;
-		return r;
+		res.end = start;
+		return res;
 	}
-
-	// Make sure the geometry along the whole segment is in the collision list.
-	NJS_VECTOR mid = (start + end) * 0.5f;
-	ListGroundForCollision(mid.x, mid.y, mid.z, len * 0.5f + 20.0f);
-
-	// Bullets pass through collision the player passes through too (non-solid: water,
-	// triggers), and in the debug comparison also through invisible collision.
-	static Uint32 saved[1024];
-	int nCol = ColListCount();
-	if (nCol < 0) nCol = 0;
-	if (nCol > 1024) nCol = 1024;
-	for (int i = 0; i < nCol; i++)
+	Ray r{ start, d * (1.0f / len), radius, len, { 0, 1, 0 } };
+	TraceLand(r);
+	TraceDynamic(r);
+	if (g_blocker.valid)
 	{
-		Uint32& f = ColListFlags(i);
-		saved[i] = f;
-		bool pass = !(f & ColFlags_Solid) || (g_traceVisibleOnly && !(f & ColFlags_Visible));
-		f = pass ? (f | kSkipBit) : (f & ~kSkipBit);
+		res.hit = true;
+		res.end = start + r.d * r.best;
+		res.normal = r.normal;
+		res.frac = r.best / len;
 	}
-	struct Restore
-	{
-		int n;
-		~Restore() { for (int i = 0; i < n; i++) ColListFlags(i) = saved[i]; }
-	} restore{ nCol };
-
-	const float step = 3.0f;
-	int steps = (int)ceilf(len / step);
-	NJS_VECTOR dir = d * (1.0f / len);
-	NJS_VECTOR p = start;
-	for (int i = 0; i < steps; i++)
-	{
-		float seg = (i == steps - 1) ? (len - step * i) : step;
-		NJS_VECTOR want = dir * seg;
-		NJS_POINT3 pp = p;
-		NJS_POINT3 vv = want;
-		Angle3 a = { 0, 0, 0 };
-		if (MSetPositionIgnoreAttribute(&pp, &vv, &a, kSkipBit, radius))
-		{
-			// Movement was clipped: the removed component approximates the surface normal.
-			NJS_VECTOR removed = want - vv;
-			NJS_VECTOR n = Norm(removed) * -1.0f;
-			if (Len(removed) < 1e-4f)
-				n = dir * -1.0f;
-			r.hit = true;
-			r.end = p;
-			r.normal = n;
-			r.frac = (step * i) / len;
-			if (g_traceFindBlockers)
-			{
-				// Retry the clipped step against one entry at a time.
-				g_nBlockers = 0;
-				g_blockerListCount = nCol;
-				for (int j = 0; j < nCol; j++)
-				{
-					if (ColListFlags(j) & kSkipBit) continue; // already passed through
-					for (int k = 0; k < nCol; k++) ColListFlags(k) |= kSkipBit;
-					ColListFlags(j) &= ~kSkipBit;
-					NJS_POINT3 p2 = p, v2 = want;
-					Angle3 a2 = { 0, 0, 0 };
-					bool clip = MSetPositionIgnoreAttribute(&p2, &v2, &a2, kSkipBit, radius);
-					for (int k = 0; k < nCol; k++) // back to the tagging used by the trace
-						ColListFlags(k) = (saved[k] & ~kSkipBit) | (!(saved[k] & ColFlags_Solid) || (g_traceVisibleOnly && !(saved[k] & ColFlags_Visible)) ? kSkipBit : 0);
-					if (clip && g_nBlockers < 4)
-					{
-						Blocker& b = g_blockers[g_nBlockers++];
-						uint8_t* e = (uint8_t*)(0x3B2F720 + j * 12);
-						b = { saved[j], *(void**)(e + 4), *(task**)(e + 8), 0, -1 };
-						__try { if (b.owner) b.exec = (uintptr_t)b.owner->exec; } __except (EXCEPTION_EXECUTE_HANDLER) {}
-						b.col = b.owner ? -1 : LandColIndex(b.obj);
-					}
-				}
-			}
-			return r;
-		}
-		p = p + want;
-	}
-	return r;
+	return res;
 }
 
 // ------------------------------------------------------------------ targets
@@ -430,29 +569,21 @@ void World_DebugDraw(int row, uint32_t c)
 {
 	NJS_VECTOR o = g_view.eye, d = g_view.fwd;
 	float range = 2000.0f;
-	g_traceFindBlockers = true;
-	g_nBlockers = 0;
 	TraceResult a = TraceWorld(o, o + d * range, 0.2f);
-	g_traceFindBlockers = false;
+	Blocker bl = g_blocker;
 	g_traceVisibleOnly = true;
 	TraceResult b = TraceWorld(o, o + d * range, 0.2f);
 	g_traceVisibleOnly = false;
-	Draw_Text(1, row++, c, "aim: wall at %.0f  (ignoring invisible collision: %.0f)",
-		a.hit ? Len(a.end - o) : -1.0f, b.hit ? Len(b.end - o) : -1.0f);
+	Draw_Text(1, row++, c, "aim: wall at %.0f  (ignoring invisible collision: %.0f)  COLs %d dyn %d",
+		a.hit ? Len(a.end - o) : -1.0f, b.hit ? Len(b.end - o) : -1.0f, (int)g_landMeshes.size(), (int)*(Sint16*)0x3B2D510);
+	Draw_Text(1, row++, c, "  eye %.0f %.0f %.0f  dir %.2f %.2f %.2f", o.x, o.y, o.z, d.x, d.y, d.z);
 	if (a.hit)
 	{
-		Draw_Text(1, row++, c, "  hit at %.0f %.0f %.0f  normal %.2f %.2f %.2f  list %d (land %d dyn %d)", a.end.x, a.end.y, a.end.z,
-			a.normal.x, a.normal.y, a.normal.z, g_blockerListCount, *(int*)0x3B36D3C, *(int*)0x3B36D38);
-		if (!g_nBlockers)
-			Draw_Text(1, row++, c, "  blocker: none found alone (needs several entries together)");
-		for (int i = 0; i < g_nBlockers; i++)
-		{
-			const Blocker& bl = g_blockers[i];
-			if (bl.owner)
-				Draw_Text(1, row++, c, "  blocker: flags %08X dynamic obj %p task %p exec %06X", bl.flags, bl.obj, bl.owner, (unsigned)bl.exec);
-			else
-				Draw_Text(1, row++, c, "  blocker: flags %08X landtable COL #%d obj %p", bl.flags, bl.col, bl.obj);
-		}
+		Draw_Text(1, row++, c, "  hit at %.0f %.0f %.0f  normal %.2f %.2f %.2f", a.end.x, a.end.y, a.end.z, a.normal.x, a.normal.y, a.normal.z);
+		if (bl.owner)
+			Draw_Text(1, row++, c, "  blocker: flags %08X dynamic obj %p exec %06X", bl.flags, bl.obj, (unsigned)bl.exec);
+		else
+			Draw_Text(1, row++, c, "  blocker: flags %08X landtable COL #%d obj %p", bl.flags, bl.col, bl.obj);
 	}
 	Probe best{ nullptr, range };
 	for (int i = 0; i < 8; i++)

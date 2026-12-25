@@ -157,8 +157,8 @@ Gamma's acts: Final Egg 2, Emerald Coast 2, Windy Valley 0, Red Mountain 1, Hot 
 
 - **Collision list** (filled by `ListGroundForCollision` 0x43ACD0), *confirmed from disassembly of 0x439620*: count is a
   short at 0x3B32724, entries are 12 bytes at 0x3B2F720 (`+0` ColFlags, `+4` mesh, `+8` dynamic-collision owner/object).
-  `MSetPositionWIgnoreAttribute` skips entries whose flags share a bit with its mask; `TraceWorld` uses that to let bullets
-  pass through non-solid collision.
+  `MSetPositionWIgnoreAttribute` skips entries whose flags share a bit with its mask, but it first calls 0x450C10, which
+  runs `ListGroundForCollision` again, so changing flags in this list beforehand has no effect.
 - `ListGroundForCollision` does not search the whole stage. It picks from two lists that 0x43AEF0 builds around the
   player(s) each frame, *confirmed from disassembly*: landtable COLs (36-byte copies at 0x3B2E518, count int 0x3B36D3C, max 128,
   only COLs with a flag in 0x400003) and dynamic collision (12-byte entries at 0x3B32728, count int 0x3B36D38, max 128,
@@ -167,10 +167,15 @@ Gamma's acts: Final Egg 2, Emerald Coast 2, Windy Valley 0, Red Mountain 1, Hot 
 - The camera's collision (around 0x435000) calls `MSetPositionWIgnoreAttribute` with mask 0x400002 (Water and an unnamed
   0x400000 bit), so 0x400000 is likely a "camera/things pass through" flag. Unrelated to the invisible-wall bug, which was CCL id 4 (above).
 
-- There's no known general ray-cast function. `TraceWorld` (`world.cpp`) moves a small sphere along the segment with
-  `MSetPosition` (0x43A030), after calling `ListGroundForCollision` around the segment so that collision far from
-  the player is loaded too. The surface normal is estimated from the part of the movement that was clipped off.
-  *Assumed; needs in-game validation.* Finding the game's real line-check routine would be a good improvement.
+- **`MSetPosition` only sees triangles near the player**, *confirmed from disassembly*: it searches a cache (list head 0x3C48550)
+  that 0x4511D0 fills from the lists above, at most 256 meshes and 0x4000 triangles, and tests at most 128 triangles per call.
+  Collision outside that cache is missing from traces. *Assumed* to be why shots passed through some floors and walls
+  (which limit was hit in those spots wasn't measured).
+- **`TraceWorld` (`world.cpp`) is our own ray cast** against all landtable COLs with the Solid flag (`CurrentLandTable` 0x3B2F718)
+  plus registered dynamic collision (count short 0x3B2D510, 12-byte entries at 0x3B32D30, owner `twp->flag & 0x100`). Mesh placement
+  copies 0x451A00: translate, rotate Z, Y, X, scale, then children; every meshset type is read as a strip. Triangles stop
+  shots from both sides, as in 0x453820. Many dynamic objects register without Solid (0x20000000, 0x28000000, 0x38000000...)
+  and are still solid; only water (0x2) and 0x400000 are skipped for them.
 
 ## Header fixes we carry
 

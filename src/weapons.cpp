@@ -270,6 +270,8 @@ static void BounceMove(Proj& p, float radius, float gravScale, float bounce, flo
 		p.pos = tr.end;
 		if (Len(p.vel) < 15.0f * kHL && n.y > 0.5f)
 			p.vel = V3(0, 0, 0);
+		else // spend the rest of the frame on the new course, so it rolls instead of sticking
+			p.pos = TraceWorld(p.pos, p.pos + p.vel * (dt * (1.0f - tr.frac)), radius).end;
 	}
 	else
 	{
