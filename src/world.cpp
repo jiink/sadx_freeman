@@ -4,7 +4,7 @@
 #include <vector>
 
 // CCL list ids (colliwk::id), found by disassembling CCL_IsHitPlayer/CCL_IsHitBullet:
-// 0 = player, 1 = bullet (projectiles that hurt enemies), 4 = most enemies.
+// 0 = player, 1 = bullet (projectiles that hurt enemies), 2/3 = enemies and breakables, 4 = scenery.
 static constexpr int kCclBullet = 1;
 
 // Copied from Gamma's own missile hit sphere (sonic.exe 0x91BA7C): enemies already
@@ -26,6 +26,28 @@ static constexpr Uint32 kSkipBit = 0x40000000;
 static Sint16& ColListCount() { return *(Sint16*)0x3B32724; }
 static Uint32& ColListFlags(int i) { return *(Uint32*)(0x3B2F720 + i * 12); }
 static bool g_traceVisibleOnly = false; // debug: also pass through invisible collision
+
+// Debug: when set, a hit also records which collision-list entries blocked the step.
+struct Blocker { Uint32 flags; void* obj; task* owner; uintptr_t exec; int col; };
+static bool g_traceFindBlockers = false;
+static Blocker g_blockers[4];
+static int g_nBlockers = 0, g_blockerListCount = 0;
+
+// Index of a landtable COL whose model is obj (SALVL shows COLs by this index), or -1.
+static int LandColIndex(void* obj)
+{
+	__try
+	{
+		uint8_t* lt = *(uint8_t**)0x3B2F718;
+		if (!lt || !obj) return -1;
+		int n = *(Sint16*)lt;
+		uint8_t* cols = *(uint8_t**)(lt + 0xC);
+		for (int i = 0; i < n; i++)
+			if (*(void**)(cols + i * 0x24 + 0x18) == obj) return i;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {}
+	return -1;
+}
 
 TraceResult TraceWorld(const NJS_VECTOR& start, const NJS_VECTOR& end, float radius)
 {
@@ -84,6 +106,31 @@ TraceResult TraceWorld(const NJS_VECTOR& start, const NJS_VECTOR& end, float rad
 			r.end = p;
 			r.normal = n;
 			r.frac = (step * i) / len;
+			if (g_traceFindBlockers)
+			{
+				// Retry the clipped step against one entry at a time.
+				g_nBlockers = 0;
+				g_blockerListCount = nCol;
+				for (int j = 0; j < nCol; j++)
+				{
+					if (ColListFlags(j) & kSkipBit) continue; // already passed through
+					for (int k = 0; k < nCol; k++) ColListFlags(k) |= kSkipBit;
+					ColListFlags(j) &= ~kSkipBit;
+					NJS_POINT3 p2 = p, v2 = want;
+					Angle3 a2 = { 0, 0, 0 };
+					bool clip = MSetPositionIgnoreAttribute(&p2, &v2, &a2, kSkipBit, radius);
+					for (int k = 0; k < nCol; k++) // back to the tagging used by the trace
+						ColListFlags(k) = (saved[k] & ~kSkipBit) | (!(saved[k] & ColFlags_Solid) || (g_traceVisibleOnly && !(saved[k] & ColFlags_Visible)) ? kSkipBit : 0);
+					if (clip && g_nBlockers < 4)
+					{
+						Blocker& b = g_blockers[g_nBlockers++];
+						uint8_t* e = (uint8_t*)(0x3B2F720 + j * 12);
+						b = { saved[j], *(void**)(e + 4), *(task**)(e + 8), 0, -1 };
+						__try { if (b.owner) b.exec = (uintptr_t)b.owner->exec; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+						b.col = b.owner ? -1 : LandColIndex(b.obj);
+					}
+				}
+			}
 			return r;
 		}
 		p = p + want;
@@ -96,6 +143,27 @@ TraceResult TraceWorld(const NJS_VECTOR& start, const NJS_VECTOR& end, float rad
 // (crashed in v0.1 when robots spawned helpers on noticing the player). Only
 // trust collision blocks whose back-pointer (set by CCL_Init) is this task, and
 // guard the reads with SEH so one odd object can't take the game down.
+// Which objects bullets can hit. Enemies, item boxes and bosses use collision ids 2 and 3,
+// the same two lists Gamma's own lock-on searches (0x4C4850). Id 4 is general scenery
+// (checkpoints, posts, doors, lifts, fire): a post pair's 30-unit-tall boxes became a
+// 30-radius ball that filled the gap between them, i.e. an invisible wall. Only id-4
+// objects whose own code breaks them when hit are let through, by their exec.
+static bool ShootableId(const colliwk* cwp, const task* t)
+{
+	if (cwp->id == 2 || cwp->id == 3)
+		return true;
+	if (cwp->id != 4)
+		return false;
+	switch ((uintptr_t)t->exec)
+	{
+	case 0x4E2610: // OBrocu (id 4 when playing as Gamma; calls EnemyCheckDamage)
+	case 0x5A96D0: // OKowaresuisou (Final Egg breakable tank)
+	case 0x5B23B0: // ODrum (Final Egg)
+		return true;
+	}
+	return false;
+}
+
 static bool EvalTarget(task* t, Target* out)
 {
 	__try
@@ -106,8 +174,7 @@ static bool EvalTarget(task* t, Target* out)
 		colliwk* cwp = twp->cwp;
 		if (!cwp || cwp->mytask != t || !cwp->info || cwp->nbInfo == 0 || cwp->nbInfo > 64)
 			return false;
-		// Only things that look like enemies (list 4) or small/medium breakables.
-		if (cwp->id != 2 && cwp->id != 3 && cwp->id != 4)
+		if (!ShootableId(cwp, t))
 			return false;
 		// Use the biggest collision entry as the hit volume.
 		float best = 0;
@@ -363,12 +430,30 @@ void World_DebugDraw(int row, uint32_t c)
 {
 	NJS_VECTOR o = g_view.eye, d = g_view.fwd;
 	float range = 2000.0f;
+	g_traceFindBlockers = true;
+	g_nBlockers = 0;
 	TraceResult a = TraceWorld(o, o + d * range, 0.2f);
+	g_traceFindBlockers = false;
 	g_traceVisibleOnly = true;
 	TraceResult b = TraceWorld(o, o + d * range, 0.2f);
 	g_traceVisibleOnly = false;
 	Draw_Text(1, row++, c, "aim: wall at %.0f  (ignoring invisible collision: %.0f)",
 		a.hit ? Len(a.end - o) : -1.0f, b.hit ? Len(b.end - o) : -1.0f);
+	if (a.hit)
+	{
+		Draw_Text(1, row++, c, "  hit at %.0f %.0f %.0f  normal %.2f %.2f %.2f  list %d (land %d dyn %d)", a.end.x, a.end.y, a.end.z,
+			a.normal.x, a.normal.y, a.normal.z, g_blockerListCount, *(int*)0x3B36D3C, *(int*)0x3B36D38);
+		if (!g_nBlockers)
+			Draw_Text(1, row++, c, "  blocker: none found alone (needs several entries together)");
+		for (int i = 0; i < g_nBlockers; i++)
+		{
+			const Blocker& bl = g_blockers[i];
+			if (bl.owner)
+				Draw_Text(1, row++, c, "  blocker: flags %08X dynamic obj %p task %p exec %06X", bl.flags, bl.obj, bl.owner, (unsigned)bl.exec);
+			else
+				Draw_Text(1, row++, c, "  blocker: flags %08X landtable COL #%d obj %p", bl.flags, bl.col, bl.obj);
+		}
+	}
 	Probe best{ nullptr, range };
 	for (int i = 0; i < 8; i++)
 		ProbeFrom((task*)ObjectListThing[i], o, d, best, 0);
@@ -380,8 +465,9 @@ void World_DebugDraw(int row, uint32_t c)
 			colliwk* cwp = t->twp->cwp;
 			uint8_t* ewp = (uint8_t*)t->mwp;
 			auto hp = g_hp.find(t);
-			Draw_Text(1, row++, c, "aim obj: exec %06X id %u n %d dmg %02X attr %08X dist %.0f",
-				(unsigned)(uintptr_t)t->exec, cwp->id, (int)cwp->nbInfo, ((uint8_t*)cwp->info)[3], cwp->info->attr, best.dist);
+			Draw_Text(1, row++, c, "aim obj: exec %06X id %u n %d dmg %02X attr %08X dist %.0f %s",
+				(unsigned)(uintptr_t)t->exec, cwp->id, (int)cwp->nbInfo, ((uint8_t*)cwp->info)[3], cwp->info->attr, best.dist,
+				ShootableId(cwp, t) ? "STOPS BULLETS" : "(ignored)");
 			Draw_Text(1, row++, c, "   flag %04X mwp %p lock %p hp %.0f", (unsigned)(uint16_t)t->twp->flag, ewp,
 				ewp ? *(void**)(ewp + 0x40) : nullptr, hp != g_hp.end() ? hp->second : kEnemyHP);
 		}

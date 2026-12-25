@@ -31,8 +31,11 @@ gets wrong.
   get flag `0x40`.
   - `0` = player (`CCL_IsHitPlayerEx` 0x41C6E0 checks `hit_twp->cwp->id == 0`). *Confirmed.*
   - `1` = bullet / projectile that hurts enemies (`CCL_IsHitBulletEx` 0x41C750 checks `id == 1`). *Confirmed.*
-  - `4` = the most common id in code near `EnemyCheckDamage` callers, so it is assumed to be "enemy".
-    `2` and `3` also show up there. *Assumed.*
+  - `2` / `3` = enemies, bosses, item boxes and most breakables; the only lists Gamma's lock-on searches.
+    *Confirmed from the `CCL_Init` calls* (Kiki, Leon, Spinner and other `Enemy*` constructors pass 3, item boxes 2).
+  - `4` = general scenery, *not* enemies: checkpoint (0x44F540), OHasie bridge posts (0x4E13E0), doors, lifts, fire.
+    Treating it as "enemy" caused the invisible walls bullets hit in v0.x (seen in the DebugKeys readout). A few
+    breakables use it too; `world.cpp` `ShootableId` lists the ones bullets may hit.
 - **`EnemyCheckDamage(twp, ewp)`** (0x4CE030), *confirmed from disassembly*:
   - If `twp->flag & 4` (the collision system has registered a hit) **and**
     (`CCL_IsHitPlayer(twp)` or `CCL_IsHitBullet(twp)`), the enemy is damaged.
@@ -156,6 +159,13 @@ Gamma's acts: Final Egg 2, Emerald Coast 2, Windy Valley 0, Red Mountain 1, Hot 
   short at 0x3B32724, entries are 12 bytes at 0x3B2F720 (`+0` ColFlags, `+4` mesh, `+8` dynamic-collision owner/object).
   `MSetPositionWIgnoreAttribute` skips entries whose flags share a bit with its mask; `TraceWorld` uses that to let bullets
   pass through non-solid collision.
+- `ListGroundForCollision` does not search the whole stage. It picks from two lists that 0x43AEF0 builds around the
+  player(s) each frame, *confirmed from disassembly*: landtable COLs (36-byte copies at 0x3B2E518, count int 0x3B36D3C, max 128,
+  only COLs with a flag in 0x400003) and dynamic collision (12-byte entries at 0x3B32728, count int 0x3B36D38, max 128,
+  only objects whose `twp->flag & 0x100` is set; registering dynamic collision sets that bit). Collision far from the player is
+  therefore missing from traces.
+- The camera's collision (around 0x435000) calls `MSetPositionWIgnoreAttribute` with mask 0x400002 (Water and an unnamed
+  0x400000 bit), so 0x400000 is likely a "camera/things pass through" flag. Unrelated to the invisible-wall bug, which was CCL id 4 (above).
 
 - There's no known general ray-cast function. `TraceWorld` (`world.cpp`) moves a small sphere along the segment with
   `MSetPosition` (0x43A030), after calling `ListGroundForCollision` around the segment so that collision far from
@@ -170,6 +180,5 @@ Gamma's acts: Final Egg 2, Emerald Coast 2, Windy Valley 0, Red Mountain 1, Hot 
 ## Open questions
 
 - What each bit of `CCL_INFO::damage` and `attr` means.
-- Whether ids 2 and 3 are breakable objects or something else (it decides what bullets should be able to hit).
 - Enemy health: SADX enemies die in one hit. Our per-enemy health exists only in the mod (`g_hp` in `world.cpp`).
 - Bosses (E-101 Beta and others) use their own damage checks; only E-105 Zeta has been looked at (below).
