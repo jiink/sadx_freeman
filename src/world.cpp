@@ -9,8 +9,11 @@ static constexpr int kCclBullet = 1;
 
 // Copied from Gamma's own missile hit sphere (sonic.exe 0x91BA7C): enemies already
 // accept damage from this kind of collision, so reusing it lets the game run its
-// normal death/explosion/score/time-bonus logic.
-static CCL_INFO g_bulletInfo = { 0, CI_FORM_SPHERE, (char)0xF0, 0x4E, 0x400, { 0, 0, 0 }, 5.0f, 0, 0, 0, 0, 0, 0 };
+// normal death/explosion/score/time-bonus logic. The damage byte is 0x4F instead of its 0x4E:
+// a hit only counts if attack (bits 0-1) > the target's defence (bits 2-3), and bosses like
+// E-103 have defence 2. Attack 3 is what another vanilla id-1 bullet uses (0x98201C). Defence 3
+// is the game's "invincible right now", so those moments still work.
+static CCL_INFO g_bulletInfo = { 0, CI_FORM_SPHERE, (char)0xF0, 0x4F, 0x400, { 0, 0, 0 }, 5.0f, 0, 0, 0, 0, 0, 0 };
 
 float Frand(float lo, float hi) { return lo + (hi - lo) * (float)rand() / (float)RAND_MAX; }
 

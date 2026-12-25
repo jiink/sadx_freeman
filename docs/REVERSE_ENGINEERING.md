@@ -58,8 +58,13 @@ gets wrong.
   and raises the timeout so kill streaks combo (`world.cpp` `KeepComboOpen`).
 - **Gamma's bullet CCL_INFO** at `0x91BA7C` (used by `CCL_Init(..., 1, 1)` at 0x47170B), *confirmed bytes*:
   `kind 0, form 0 (sphere), push 0xF0, damage 0x4E, attr 0x400, center (2,-1,0), radius 5`.
-  We copy it as our bullet template. Other id-1 infos with different damage bytes:
-  `0x927D18` (0x4D), `0x98201C` (0xCF), `0x9BF260` (0x42). What each bit of `damage` means is still unknown.
+  We copy it as our bullet template, with damage 0x4F. Other id-1 infos with different damage bytes:
+  `0x927D18` (0x4D), `0x98201C` (0xCF), `0x9BF260` (0x42).
+- **`CCL_INFO::damage`**, *confirmed from disassembly of 0x418DE0*: bits 0-1 = attack, bits 2-3 = defence, bits 5-7 = which
+  lists it can damage (0x20 = id 0/player, 0x40 = ids 2/3, 0x80 = ids 4/5; table at 0x90E3C8). A hit sets `twp->flag & 4`
+  only if attack > the target's defence. Defence 3 = invincible.
+- **E-103 (0x4E7E90)**: health is a float at awp+0x38, starting at 5; each hit (`twp->flag & 4`, 0x4E6790) takes 1. Its defence
+  is 2 (3 while invincible), so attack-2 bullets touched it (`flag & 8`) without hurting it (*confirmed in-game*; attack 3 damages it).
 - To list possible hit targets, walk `ObjectListThing[0..7]` (0x3ABDBC4, the task list heads),
   following `next` and `ctp` (children). Keep tasks that have `twp->cwp` with an id other than 0 or 1.
   *Assumed:* this works, but the in-game hit rate hasn't been checked.
@@ -183,6 +188,6 @@ Gamma's acts: Final Egg 2, Emerald Coast 2, Windy Valley 0, Red Mountain 1, Hot 
 
 ## Open questions
 
-- What each bit of `CCL_INFO::damage` and `attr` means.
+- What each bit of `CCL_INFO::attr` means.
 - Enemy health: SADX enemies die in one hit. Our per-enemy health exists only in the mod (`g_hp` in `world.cpp`).
 - Bosses (E-101 Beta and others) use their own damage checks; only E-105 Zeta has been looked at (below).

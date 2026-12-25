@@ -293,7 +293,7 @@ static void ApplyActionKey(PDS_PERIPHERAL& pad, bool focus)
 }
 
 // Developer > DebugKeys: append a line to camera.log (next to the DLL) whenever something
-// that decides first person changes. FirstPersonActive() false turns off view, HUD, weapons
+// that decides first person changes (started afresh each launch). FirstPersonActive() false turns off view, HUD, weapons
 // and input together, so this shows which condition a boss or set piece trips.
 static void LogCameraState()
 {
@@ -307,8 +307,10 @@ static void LogCameraState()
 	if (last == now)
 		return;
 	last = now;
-	if (FILE* f = fopen((g_modPath + "\\camera.log").c_str(), "a"))
+	static bool started = false;
+	if (FILE* f = fopen((g_modPath + "\\camera.log").c_str(), started ? "a" : "w"))
 	{
+		started = true;
 		fprintf(f, "%s\n", now);
 		fclose(f);
 	}
