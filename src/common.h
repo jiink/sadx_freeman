@@ -148,6 +148,7 @@ struct Target
 	task* tp;
 	NJS_VECTOR center;
 	float radius;
+	bool lockable;       // false: stops shots, but homing weapons ignore it (invincible body)
 };
 int  CollectTargets(Target* out, int max);
 // Ray vs targets, returns index of nearest target hit before maxDist (or -1).

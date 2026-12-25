@@ -204,7 +204,7 @@ static bool EvalTarget(task* t, Target* out)
 		}
 		if (!(best > 0))
 			return false;
-		*out = { t, c, best };
+		*out = { t, c, best, true };
 		return true;
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER)
@@ -213,12 +213,63 @@ static bool EvalTarget(task* t, Target* out)
 	}
 }
 
+// E-105 Zeta (Hot Shelter). Its body (exec 0x5A48E0) is always invincible (defence 3); the
+// eight gun pods around it take the damage. The pods are tasks without an exec, so EvalTarget
+// can't tell them from dead tasks: read them from the body's own list instead (awp+0x98,
+// 0x48 bytes each: +0 state (5 = destroyed), +4 task, +0x28 position, +0x34 inner position).
+// The game only gives collision to pods facing the player (test copied from 0x5A41CA).
+static constexpr uintptr_t kZetaExec = 0x5A48E0;
+static constexpr float kPodRadius = 8.0f;
+
+static bool IsZetaPod(task* tp)
+{
+	__try
+	{
+		return !tp->exec && tp->twp && tp->twp->cwp && tp->twp->cwp->mytask == tp;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return false;
+	}
+}
+
+static void CollectZetaPods(task* body, Target* out, int max, int& n)
+{
+	__try
+	{
+		const uint8_t* awp = (const uint8_t*)body->awp;
+		if (!awp || !playertwp[0])
+			return;
+		const NJS_VECTOR toBody = body->twp->pos - playertwp[0]->pos;
+		for (int i = 0; i < 8 && n < max; i++)
+		{
+			const uint8_t* pod = awp + 0x98 + i * 0x48;
+			task* tp = *(task* const*)(pod + 4);
+			if (*(const int*)pod == 5 || !tp || !IsZetaPod(tp))
+				continue;
+			const NJS_VECTOR pos = *(const NJS_VECTOR*)(pod + 0x28);
+			const NJS_VECTOR out3 = pos - *(const NJS_VECTOR*)(pod + 0x34);
+			if (toBody.x * out3.x + toBody.z * out3.z >= 0)
+				continue; // on the far side
+			out[n++] = { tp, pos, kPodRadius, true };
+		}
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
 static void CollectFrom(task* t, Target* out, int max, int& n, int depth)
 {
 	for (; t && n < max; t = t->next)
 	{
 		if (EvalTarget(t, &out[n]))
-			n++;
+		{
+			Target& hit = out[n++];
+			if ((uintptr_t)t->exec == kZetaExec)
+			{
+				hit.lockable = false; // still stops shots
+				CollectZetaPods(t, out, max, n);
+			}
+		}
 		if (t->ctp && depth < 4)
 			CollectFrom(t->ctp, out, max, n, depth + 1);
 	}
@@ -283,7 +334,7 @@ static void __cdecl DamageSphere_Exec(task* tp)
 }
 
 // Lock-on-only targets. Some objects (E-105 Zeta's parts in Hot Shelter, 0x5A40B0) ignore
-// plain bullets: they only take a hit from an id-1 bullet whose task twp+0x10 (ang.z) is
+// plain bullets: they only take a hit from an id-1 bullet whose task twp+0x10 (value) is
 // the lock-on marker task stored in their enemywk+0x40, i.e. one of Gamma's homing
 // missiles fired at them. Vanilla markers come from GammaTargetThing (0x4C4B28: task with
 // exec 0x4CF090 and a 0x34-byte awp) and are released by 0x4CEFE0 (which sets the marker's
@@ -333,7 +384,9 @@ static void SpawnKillSphere(const NJS_VECTOR& at, float radius, task* lockMarker
 	taskwk* twp = tp->twp;
 	twp->pos = at;
 	twp->wtimer = 3; // live for a few frames so the collision pass sees it
-	twp->ang.z = (int)(intptr_t)lockMarker; // "fired at this lock-on" (see LockMarkerFor)
+	// "Fired at this lock-on" (see LockMarkerFor). The game reads it at twp+0x10 (0x4CEFD0).
+	static_assert(offsetof(taskwk, value) == 0x10, "taskwk::value must be the field 0x4CEFD0 reads");
+	*(task**)&twp->value = lockMarker;
 	static CCL_INFO info;
 	info = g_bulletInfo;
 	info.a = radius;
@@ -363,8 +416,15 @@ void DamageTarget(task* tp, const NJS_VECTOR& at, float damage)
 				cwp && cwp->info ? cwp->info->attr : 0u, tp->mwp, marker };
 		}
 		__except (EXCEPTION_EXECUTE_HANDLER) {}
-		SpawnKillSphere(tp->twp->pos, 30.0f, marker);
-		SpawnKillSphere(at, 8.0f, marker);
+		if (IsZetaPod(tp))
+			// A pod only looks at the last bullet that touched it, so keep each kill sphere off
+			// the neighbouring pods or a volley's hits would cancel each other out.
+			SpawnKillSphere(tp->twp->pos, 5.0f, marker);
+		else
+		{
+			SpawnKillSphere(tp->twp->pos, 30.0f, marker);
+			SpawnKillSphere(at, 8.0f, marker);
+		}
 	}
 	else
 	{
@@ -417,7 +477,7 @@ static void ProbeFrom(task* t, const NJS_VECTOR& o, const NJS_VECTOR& d, Probe& 
 				float rad = 0;
 				for (int i = 0; i < cwp->nbInfo; i++) rad = fmaxf(rad, fmaxf(cwp->info[i].a, cwp->info[i].b));
 				rad = fminf(rad, 100.0f) + 2.0f;
-				Target tg{ t, twp->pos, rad };
+				Target tg{ t, twp->pos, rad, true };
 				float hit;
 				if (RayTargets(&tg, 1, o, d, best.dist, &hit) == 0)
 					best = { t, hit };

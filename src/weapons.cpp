@@ -228,6 +228,8 @@ static task* NearestVisibleTarget(const NJS_VECTOR& from, float maxDist, const N
 	float bestD = maxDist;
 	for (int i = 0; i < g_nTargets; i++)
 	{
+		if (!g_targets[i].lockable)
+			continue;
 		NJS_VECTOR to = g_targets[i].center - from;
 		float d = Len(to);
 		if (d >= bestD)
@@ -842,6 +844,8 @@ static task* PaintTarget()
 	for (int i = 0; i < g_nTargets; i++)
 	{
 		const Target& t = g_targets[i];
+		if (!t.lockable)
+			continue;
 		NJS_VECTOR to = t.center - o;
 		float d = Len(to);
 		if (d < 1.0f || d > 2048.0f * kHL)

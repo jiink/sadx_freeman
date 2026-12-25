@@ -75,11 +75,17 @@ gets wrong.
 
 - **Lock-on-only targets (E-105 Zeta, Hot Shelter)**, *confirmed from disassembly*: Zeta's part loop (0x5A40B0) only
   takes a hit when `twp->flag & 4`, `cwp->hit_cwp->id == 1`, the part's enemywk+0x40 (its lock-on marker task) is set,
-  and the hitting task's `twp+0x10` equals that marker (0x4CEFD0 reads it). Gamma's lock-on (GammaTargetThing, state at
+  and the hitting task's `twp+0x10` (`taskwk::value`, not `ang`, which starts at 0x14) equals that marker (0x4CEFD0 reads it). Gamma's lock-on (GammaTargetThing, state at
   0x4C4AB9) picks targets from the id-2/id-3 CCL lists (EntryColliList jump table 0x41C4B0: id 2 -> 0x3B240F8,
   id 3 -> 0x3B26E48) and creates a marker task (exec 0x4CF090, 0x34-byte awp); 0x4CEFE0 releases it.
   The mod gives each kill a stand-in marker and stamps it into its kill spheres (`world.cpp` `LockMarkerFor`).
-  *Assumed working; needs in-game check.*
+  *Confirmed in-game.*
+  - Zeta's body (0x5A48E0, collision 0x18734E8) has defence 3 all the time. The damage goes to eight gun pods
+    (collision 0x1873570, defence 2, radius 8), listed in the body's awp+0x98, 0x48 bytes each: +0 state (5 = destroyed),
+    +4 task, +0x28 position, +0x34 inner position. They are tasks with a **null exec**, so a target search that skips
+    those never finds them. Only pods facing the player are entered in the CCL lists. Each destroyed pod takes 0.5 of the
+    boss's 4.0 health (awp+0).
+  - A pod only checks `cwp->hit_cwp`, so overlapping bullets meant for different pods can cancel each other.
 
 ## Camera
 
