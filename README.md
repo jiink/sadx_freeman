@@ -71,6 +71,6 @@ This works fine with:
 
 Anything else: no clue.
 
-## AI usage
+## AI disclosure
 
 AI wrote everything except this readme. I do not understand how any of this mod works.
