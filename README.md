@@ -1,5 +1,9 @@
 # Freeman for SADX
 
+YouTube video showing all Gamma levels:
+
+[![showcase video](https://img.youtube.com/vi/HDLhUDGTPCA/0.jpg)](https://www.youtube.com/watch?v=HDLhUDGTPCA)
+
 Play as Gordon Freeman from Half-Life 1 in Sonic Adventure DX.
 
 You'll need your own copy of Half-Life 1 on your computer.
